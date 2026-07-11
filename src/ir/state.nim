@@ -230,6 +230,22 @@ proc appendPath*(store: Store, path: string, scope: Scope, val: JsonNode) =
     raiseState("append target is not an array: '" & path & "'")
   target.add val
 
+proc concretePathString*(store: Store, path: string, scope: Scope): string =
+  ## The concrete, writable state path for `path` (dynamic indices/`$item` resolved to
+  ## literals), or "" if it is not writable (targets a derived or non-state root). Used
+  ## by the renderer to give list items a writable base path.
+  var segs: seq[CSeg]
+  try:
+    segs = writeTarget(store, path, scope)
+  except StateError, PathParseError:
+    return ""
+  for i, s in segs:
+    case s.kind
+    of csField:
+      if i == 0: result = s.name else: result.add "." & s.name
+    of csIndex:
+      result.add "[" & $s.idx & "]"
+
 proc removeAtPath*(store: Store, path: string, scope: Scope, index: int) =
   let segs = writeTarget(store, path, scope)
   let container = containerFor(store, segs)
