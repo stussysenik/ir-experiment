@@ -4,12 +4,11 @@ author        = "IR Experiment"
 description    = "IR Runtime v0 — declarative JSON app runtime with a pure Nim core."
 license       = "MIT"
 srcDir        = "src"
-bin           = @["app"]
-installExt    = @["nim"]
 
 # Dependencies
 requires "nim >= 2.0.0"
-# webview is required only for the native shell (M4); installed on demand by verify.sh m4.
+# The native shell (M4) vendors the MIT zserge webview.h under src/shell/ and links
+# webkit2gtk-4.1 directly — no nimble webview dependency, no disk/asset layout at runtime.
 
 task test, "Run the core test suite on both the C and JS backends":
   exec "nim c -r --hints:off tests/test_core.nim"

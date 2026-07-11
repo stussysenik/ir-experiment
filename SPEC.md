@@ -70,6 +70,7 @@ Top level:
 ### 3.1 State & bindings
 - `state` is an arbitrary JSON object — the single mutable store.
 - A **path** is dot/bracket notation: `meals[2].cooked`. Paths are the only way to read or write state.
+  - **Dynamic index (v0.1 extension).** A bracket whose content is not an integer literal is a *dynamic index*: it is resolved as a binding path in the current scope and coerced to an int — e.g. `meals[selectedMeal].name` (state key), `rows[$index].x`. This is the smallest primitive that expresses "detail view of the selected item" without an expression language; the runtime validates the path *root* statically and the index at runtime. Writes through dynamic indices resolve to a concrete state path (rejected if they land on a derived collection).
 - A **binding** appears anywhere a scalar is accepted: `{ "$bind": "meals[2].name" }`. Inside a `list` item template, `$item` and `$index` are in scope: `{ "$bind": "$item.name" }`.
 - A **copy binding** `{ "$copy": "missedMeal" }` resolves from `theme.voice` (see 3.5).
 
@@ -163,7 +164,7 @@ Work strictly in order. Each milestone ends with `scripts/verify.sh mN` exiting 
 - **Accept:** Playwright: load app → swap theme → assert (a) computed styles changed to mime palette, (b) a `voice` string changed, (c) DOM structure (tag tree + node ids) is identical before/after. That structural-diff assertion is the demo's money shot — it must be a real automated check.
 
 ### M4 — Native shell + generation loop
-- `shell/main.nim`: native binary using the `webview` nimble package, embedding `web/` assets and the js build via `staticRead` (no disk layout dependency, no local server). Opens a window with a prompt box.
+- `shell/main.nim`: native binary embedding `web/` assets and the js build via `staticRead` (served as a base64 `data:` URL — no disk layout dependency, no local server). Opens a window with a prompt box. **Divergence:** the `webview` nimble package pins `webkit2gtk-4.0`, which is absent on the build host (only the API-compatible `4.1` is present), so the shell vendors the MIT zserge `webview.h` under `src/shell/` and links `webkit2gtk-4.1` directly. Same C API, no external nimble dependency.
 - `gen/client.nim` (native target): calls the Claude API (`claude-opus-4-8`, key from `ANTHROPIC_API_KEY`) using tool-use structured output with `schema/ir.schema.json` as the input schema. Pipeline: prompt → generate → parse with `ir/parse.nim` → on failure, one repair round-trip sending the pathed errors back → on success, inject IR into the webview and mount. Log every attempt (prompt, valid/invalid, error paths) to `gen/log.jsonl`.
 - **Accept:** (a) binary compiles with `-d:release --opt:size`, strip; report the size (target < 5 MB — report honestly if over, do not game it). (b) Harness script runs 10 varied app prompts (meal planner, habit tracker, reading list, chore wheel, …) through the pipeline headlessly; ≥ 7/10 yield IR that parses within ≤ 2 attempts; print the scorecard. Skips gracefully with a clear message if no API key is present, and everything M1–M3 must still verify without one.
 

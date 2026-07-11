@@ -1,6 +1,6 @@
 nimcache/
 *.js
-!web/**/*.js
+web/app.js
 node_modules/
 gen/log.jsonl
 dist/
