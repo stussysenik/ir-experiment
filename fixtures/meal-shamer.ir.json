@@ -1,0 +1,193 @@
+{
+  "irVersion": "0.1",
+  "meta": { "name": "Mamma's Meal Shamer", "id": "meal-shamer" },
+
+  "theme": {
+    "palette": {
+      "bg": "#F3E4CF",
+      "surface": "#F8EFE2",
+      "primary": "#8C3B2E",
+      "accent": "#C9A227",
+      "text": "#3A2A20",
+      "muted": "#A98F76"
+    },
+    "typography": { "titleFont": "Futura, 'Century Gothic', sans-serif", "bodyFont": "Georgia, serif", "scale": 1.0 },
+    "shape": { "radius": "10px", "borderWidth": "2px" },
+    "motion": { "transition": "220ms cubic-bezier(.2,.8,.2,1)", "confetti": true },
+    "voice": {
+      "missedMeal": "Tesoro, the mushrooms were waiting… they cried a little.",
+      "cooked": "Bravo! Nonna is proud.",
+      "groceryHeader": "Even in the Grand Budapest pantry, one must have eggs.",
+      "detailNote": "Nonna's secret ingredient is always love (and butter)."
+    }
+  },
+
+  "state": {
+    "today": 3,
+    "selectedMeal": 0,
+    "meals": [
+      { "id": "m0", "dayIndex": 0, "dayLabel": "Mon", "name": "Mushroom Risotto", "cooked": false, "note": "",
+        "ingredients": [
+          { "name": "Arborio rice", "aisle": "Dry Goods" },
+          { "name": "Porcini mushrooms", "aisle": "Produce" },
+          { "name": "Parmesan", "aisle": "Dairy" }
+        ] },
+      { "id": "m1", "dayIndex": 1, "dayLabel": "Tue", "name": "Tomato Bucatini", "cooked": true, "note": "",
+        "ingredients": [
+          { "name": "Bucatini", "aisle": "Dry Goods" },
+          { "name": "San Marzano tomatoes", "aisle": "Produce" }
+        ] },
+      { "id": "m2", "dayIndex": 2, "dayLabel": "Wed", "name": "Frittata di Verdure", "cooked": false, "note": "",
+        "ingredients": [
+          { "name": "Eggs", "aisle": "Dairy" },
+          { "name": "Zucchini", "aisle": "Produce" },
+          { "name": "Pecorino", "aisle": "Dairy" }
+        ] },
+      { "id": "m3", "dayIndex": 3, "dayLabel": "Thu", "name": "Osso Buco", "cooked": false, "note": "",
+        "ingredients": [
+          { "name": "Veal shanks", "aisle": "Butcher" },
+          { "name": "Carrots", "aisle": "Produce" },
+          { "name": "White wine", "aisle": "Beverages" }
+        ] },
+      { "id": "m4", "dayIndex": 4, "dayLabel": "Fri", "name": "Cacio e Pepe", "cooked": false, "note": "",
+        "ingredients": [
+          { "name": "Tonnarelli", "aisle": "Dry Goods" },
+          { "name": "Pecorino Romano", "aisle": "Dairy" },
+          { "name": "Black pepper", "aisle": "Dry Goods" }
+        ] },
+      { "id": "m5", "dayIndex": 5, "dayLabel": "Sat", "name": "Branzino al Forno", "cooked": false, "note": "",
+        "ingredients": [
+          { "name": "Branzino", "aisle": "Butcher" },
+          { "name": "Lemon", "aisle": "Produce" }
+        ] },
+      { "id": "m6", "dayIndex": 6, "dayLabel": "Sun", "name": "Sunday Lasagne", "cooked": true, "note": "",
+        "ingredients": [
+          { "name": "Lasagne sheets", "aisle": "Dry Goods" },
+          { "name": "Ground beef", "aisle": "Butcher" },
+          { "name": "Ricotta", "aisle": "Dairy" }
+        ] }
+    ]
+  },
+
+  "derived": {
+    "groceries": {
+      "from": "meals",
+      "where": { "path": "cooked", "op": "falsy" },
+      "flatMap": "ingredients",
+      "groupBy": "aisle"
+    }
+  },
+
+  "screens": [
+    {
+      "id": "week",
+      "root": {
+        "type": "stack", "direction": "vertical", "gap": "20px", "styleHints": ["screen"],
+        "children": [
+          { "type": "text", "value": "Mamma's Meal Shamer", "variant": "title", "styleHints": ["symmetrical"] },
+          { "type": "text", "value": "This week's table. Do not disappoint her.", "variant": "caption" },
+          { "type": "button", "label": "Grocery List →", "styleHints": ["ghost"],
+            "onTap": [ { "do": "navigate", "screen": "grocery" } ] },
+          {
+            "type": "list", "source": "meals", "styleHints": ["week-grid"],
+            "item": {
+              "type": "stack", "direction": "vertical", "gap": "6px", "styleHints": ["card", "symmetrical"],
+              "children": [
+                { "type": "text", "value": { "$bind": "$item.dayLabel" }, "variant": "caption" },
+                { "type": "text", "value": { "$bind": "$item.name" }, "variant": "body" },
+                {
+                  "type": "conditional",
+                  "if": { "path": "$item.cooked", "op": "truthy" },
+                  "then": { "type": "text", "value": "★", "variant": "whimsy", "styleHints": ["star"] },
+                  "else": { "type": "spacer", "size": "1px" }
+                },
+                {
+                  "type": "conditional",
+                  "if": { "path": "$item.dayIndex", "op": "lt", "value": { "$bind": "today" } },
+                  "then": {
+                    "type": "conditional",
+                    "if": { "path": "$item.cooked", "op": "falsy" },
+                    "then": { "type": "text", "value": { "$copy": "missedMeal" }, "variant": "whimsy", "styleHints": ["shame"] },
+                    "else": { "type": "spacer", "size": "1px" }
+                  },
+                  "else": { "type": "spacer", "size": "1px" }
+                },
+                { "type": "button", "label": "Open", "styleHints": ["ghost"],
+                  "onTap": [
+                    { "do": "set", "path": "selectedMeal", "value": { "$bind": "$index" } },
+                    { "do": "navigate", "screen": "detail" }
+                  ] }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "detail",
+      "root": {
+        "type": "stack", "direction": "vertical", "gap": "14px", "styleHints": ["screen"],
+        "children": [
+          { "type": "button", "label": "← Back", "styleHints": ["ghost"],
+            "onTap": [ { "do": "navigate", "screen": "week" } ] },
+          { "type": "image",
+            "src": "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><circle cx='80' cy='80' r='66' fill='none' stroke='%23C9A227' stroke-width='6'/><circle cx='80' cy='80' r='40' fill='%238C3B2E'/></svg>",
+            "alt": { "$bind": "meals[selectedMeal].name" }, "styleHints": ["plate"] },
+          { "type": "text", "value": { "$bind": "meals[selectedMeal].name" }, "variant": "title", "styleHints": ["symmetrical"] },
+          { "type": "text", "value": { "$bind": "meals[selectedMeal].dayLabel" }, "variant": "caption" },
+          { "type": "text", "value": "Ingredients", "variant": "body" },
+          {
+            "type": "list", "source": "meals[selectedMeal].ingredients", "styleHints": ["rows"],
+            "item": {
+              "type": "stack", "direction": "horizontal", "gap": "10px", "align": "baseline", "styleHints": ["ingredient"],
+              "children": [
+                { "type": "text", "value": { "$bind": "$item.name" }, "variant": "body" },
+                { "type": "text", "value": { "$bind": "$item.aisle" }, "variant": "caption" }
+              ]
+            }
+          },
+          { "type": "text", "value": "Cook's note", "variant": "caption" },
+          { "type": "input", "bind": "meals[selectedMeal].note", "placeholder": "Nonna's secret…" },
+          {
+            "type": "conditional",
+            "if": { "path": "meals[selectedMeal].cooked", "op": "truthy" },
+            "then": { "type": "text", "value": { "$copy": "cooked" }, "variant": "whimsy", "styleHints": ["star"] },
+            "else": {
+              "type": "button", "label": "I COOKED IT", "styleHints": ["primary"],
+              "onTap": [
+                { "do": "toggle", "path": "meals[selectedMeal].cooked" },
+                { "do": "alert", "message": { "$copy": "cooked" } }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "grocery",
+      "root": {
+        "type": "stack", "direction": "vertical", "gap": "16px", "styleHints": ["screen"],
+        "children": [
+          { "type": "button", "label": "← Back", "styleHints": ["ghost"],
+            "onTap": [ { "do": "navigate", "screen": "week" } ] },
+          { "type": "text", "value": { "$copy": "groceryHeader" }, "variant": "title", "styleHints": ["symmetrical"] },
+          {
+            "type": "list", "source": "groceries", "styleHints": ["aisles"],
+            "item": {
+              "type": "stack", "direction": "vertical", "gap": "6px", "styleHints": ["aisle", "card"],
+              "children": [
+                { "type": "text", "value": { "$bind": "$item.key" }, "variant": "body", "styleHints": ["aisle-name"] },
+                {
+                  "type": "list", "source": "$item.items", "styleHints": ["rows"],
+                  "item": { "type": "text", "value": { "$bind": "$item.name" }, "variant": "caption" }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+
+  "entry": "week"
+}

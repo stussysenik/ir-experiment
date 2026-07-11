@@ -1,0 +1,416 @@
+## Strict JSON -> IR parser with JSON-path-qualified errors (§3.6).
+##
+## Enforces the same rules as schema/ir.schema.json: unknown fields, unknown node
+## types, unknown ops, unknown action verbs, dangling `navigate` targets, dangling
+## `$bind`/`source`/condition path roots, and writes to derived paths are all errors,
+## each carrying the offending JSON path in the message.
+
+import std/[json, tables, sets]
+import ./types
+import ./paths
+
+type
+  IrError* = object of CatchableError
+    path*: string
+
+proc fail(path, msg: string) {.noreturn.} =
+  var e = newException(IrError, "at " & path & ": " & msg)
+  e.path = path
+  raise e
+
+proc checkKeys(n: JsonNode, path: string, allowed: openArray[string]) =
+  let allow = toHashSet(@allowed)
+  for k in n.keys:
+    if k notin allow:
+      fail(path & "." & k, "unknown field '" & k & "'")
+
+proc expectObject(n: JsonNode, path: string): JsonNode =
+  if n.kind != JObject: fail(path, "expected object, got " & $n.kind)
+  n
+
+proc expectArray(n: JsonNode, path: string): JsonNode =
+  if n.kind != JArray: fail(path, "expected array, got " & $n.kind)
+  n
+
+proc expectString(n: JsonNode, path: string): string =
+  if n.kind != JString: fail(path, "expected string, got " & $n.kind)
+  n.getStr
+
+proc reqField(n: JsonNode, key, path: string): JsonNode =
+  if not n.hasKey(key): fail(path, "missing required field '" & key & "'")
+  n[key]
+
+# --- leaf parsers ----------------------------------------------------------
+
+proc parseOp(n: JsonNode, path: string): Op =
+  let s = expectString(n, path)
+  for op in Op:
+    if $op == s: return op
+  fail(path, "unknown op '" & s & "'")
+
+proc parseBindable(n: JsonNode, path: string): Bindable =
+  if n.kind == JObject:
+    if n.hasKey("$bind"):
+      checkKeys(n, path, ["$bind"])
+      return bindBindable(expectString(n["$bind"], path & ".$bind"))
+    elif n.hasKey("$copy"):
+      checkKeys(n, path, ["$copy"])
+      return copyBindable(expectString(n["$copy"], path & ".$copy"))
+    else:
+      fail(path, "object value must be a {$bind} or {$copy} binding")
+  else:
+    return litBindable(n)
+
+proc parseCondition(n: JsonNode, path: string): Condition =
+  discard expectObject(n, path)
+  checkKeys(n, path, ["path", "op", "value"])
+  result.path = expectString(reqField(n, "path", path), path & ".path")
+  result.op = parseOp(reqField(n, "op", path), path & ".op")
+  if n.hasKey("value"):
+    result.value = parseBindable(n["value"], path & ".value")
+  else:
+    if result.op notin {opTruthy, opFalsy}:
+      fail(path, "op '" & $result.op & "' requires a 'value'")
+    result.value = litBindable(newJNull())
+
+# --- actions ---------------------------------------------------------------
+
+proc parseAction(n: JsonNode, path: string): Action =
+  discard expectObject(n, path)
+  let doVal = expectString(reqField(n, "do", path), path & ".do")
+  var kind: ActionKind
+  var matched = false
+  for ak in ActionKind:
+    if $ak == doVal:
+      kind = ak; matched = true; break
+  if not matched:
+    fail(path & ".do", "unknown action '" & doVal & "'")
+  case kind
+  of akSet:
+    checkKeys(n, path, ["do", "path", "value"])
+    result = Action(kind: akSet,
+      setPath: expectString(reqField(n, "path", path), path & ".path"),
+      setValue: parseBindable(reqField(n, "value", path), path & ".value"))
+  of akToggle:
+    checkKeys(n, path, ["do", "path"])
+    result = Action(kind: akToggle,
+      togglePath: expectString(reqField(n, "path", path), path & ".path"))
+  of akAppend:
+    checkKeys(n, path, ["do", "path", "value"])
+    result = Action(kind: akAppend,
+      appendPath: expectString(reqField(n, "path", path), path & ".path"),
+      appendValue: parseBindable(reqField(n, "value", path), path & ".value"))
+  of akRemoveAt:
+    checkKeys(n, path, ["do", "path", "index"])
+    result = Action(kind: akRemoveAt,
+      removePath: expectString(reqField(n, "path", path), path & ".path"),
+      removeIndex: parseBindable(reqField(n, "index", path), path & ".index"))
+  of akNavigate:
+    checkKeys(n, path, ["do", "screen"])
+    result = Action(kind: akNavigate,
+      screen: expectString(reqField(n, "screen", path), path & ".screen"))
+  of akAlert:
+    checkKeys(n, path, ["do", "message"])
+    result = Action(kind: akAlert,
+      message: parseBindable(reqField(n, "message", path), path & ".message"))
+
+# --- nodes -----------------------------------------------------------------
+
+proc parseNode(n: JsonNode, path: string): Node
+
+proc parseChildren(n: JsonNode, path: string): seq[Node] =
+  let arr = expectArray(n, path)
+  for i in 0 ..< arr.len:
+    result.add parseNode(arr[i], path & "[" & $i & "]")
+
+proc parseCommon(n: JsonNode, path: string, node: Node) =
+  if n.hasKey("id"):
+    node.id = expectString(n["id"], path & ".id")
+  if n.hasKey("styleHints"):
+    let arr = expectArray(n["styleHints"], path & ".styleHints")
+    for i in 0 ..< arr.len:
+      node.styleHints.add expectString(arr[i], path & ".styleHints[" & $i & "]")
+
+proc parseVariant(n: JsonNode, path: string): TextVariant =
+  let s = expectString(n, path)
+  for v in TextVariant:
+    if $v == s and s.len > 0: return v
+  fail(path, "unknown text variant '" & s & "'")
+
+proc parseNode(n: JsonNode, path: string): Node =
+  discard expectObject(n, path)
+  let typeStr = expectString(reqField(n, "type", path), path & ".type")
+  var kind: NodeKind
+  var matched = false
+  for nk in NodeKind:
+    if $nk == typeStr:
+      kind = nk; matched = true; break
+  if not matched:
+    fail(path & ".type", "unknown node type '" & typeStr & "'")
+  case kind
+  of nkStack:
+    checkKeys(n, path, ["type", "id", "styleHints", "direction", "gap", "align", "children"])
+    result = Node(kind: nkStack)
+    let dir = expectString(reqField(n, "direction", path), path & ".direction")
+    result.direction =
+      if dir == "vertical": dirVertical
+      elif dir == "horizontal": dirHorizontal
+      else: fail(path & ".direction", "unknown direction '" & dir & "'")
+    if n.hasKey("gap"): result.gap = expectString(n["gap"], path & ".gap")
+    if n.hasKey("align"): result.align = expectString(n["align"], path & ".align")
+    result.children = parseChildren(reqField(n, "children", path), path & ".children")
+  of nkGrid:
+    checkKeys(n, path, ["type", "id", "styleHints", "columns", "gap", "children"])
+    result = Node(kind: nkGrid)
+    let cols = reqField(n, "columns", path)
+    if cols.kind != JInt: fail(path & ".columns", "expected integer")
+    result.columns = cols.getInt
+    if n.hasKey("gap"): result.gridGap = expectString(n["gap"], path & ".gap")
+    result.gridChildren = parseChildren(reqField(n, "children", path), path & ".children")
+  of nkText:
+    checkKeys(n, path, ["type", "id", "styleHints", "value", "variant"])
+    result = Node(kind: nkText)
+    result.value = parseBindable(reqField(n, "value", path), path & ".value")
+    if n.hasKey("variant"): result.variant = parseVariant(n["variant"], path & ".variant")
+  of nkImage:
+    checkKeys(n, path, ["type", "id", "styleHints", "src", "alt"])
+    result = Node(kind: nkImage)
+    result.src = parseBindable(reqField(n, "src", path), path & ".src")
+    result.alt = parseBindable(reqField(n, "alt", path), path & ".alt")
+  of nkButton:
+    checkKeys(n, path, ["type", "id", "styleHints", "label", "onTap"])
+    result = Node(kind: nkButton)
+    result.label = parseBindable(reqField(n, "label", path), path & ".label")
+    let taps = expectArray(reqField(n, "onTap", path), path & ".onTap")
+    for i in 0 ..< taps.len:
+      result.onTap.add parseAction(taps[i], path & ".onTap[" & $i & "]")
+  of nkInput:
+    checkKeys(n, path, ["type", "id", "styleHints", "bind", "placeholder"])
+    result = Node(kind: nkInput)
+    result.bindPath = expectString(reqField(n, "bind", path), path & ".bind")
+    if n.hasKey("placeholder"):
+      result.placeholder = expectString(n["placeholder"], path & ".placeholder")
+  of nkList:
+    checkKeys(n, path, ["type", "id", "styleHints", "source", "item"])
+    result = Node(kind: nkList)
+    result.source = expectString(reqField(n, "source", path), path & ".source")
+    result.item = parseNode(reqField(n, "item", path), path & ".item")
+  of nkConditional:
+    checkKeys(n, path, ["type", "id", "styleHints", "if", "then", "else"])
+    result = Node(kind: nkConditional)
+    result.cond = parseCondition(reqField(n, "if", path), path & ".if")
+    result.thenNode = parseNode(reqField(n, "then", path), path & ".then")
+    if n.hasKey("else"):
+      result.elseNode = parseNode(n["else"], path & ".else")
+  of nkSpacer:
+    checkKeys(n, path, ["type", "id", "styleHints", "size"])
+    result = Node(kind: nkSpacer)
+    if n.hasKey("size"): result.size = expectString(n["size"], path & ".size")
+  parseCommon(n, path, result)
+
+# --- derived, theme, screens ----------------------------------------------
+
+proc parseDerived(n: JsonNode, path: string): Derived =
+  discard expectObject(n, path)
+  checkKeys(n, path, ["from", "where", "flatMap", "groupBy"])
+  result.fromPath = expectString(reqField(n, "from", path), path & ".from")
+  if n.hasKey("where"):
+    result.hasWhere = true
+    result.where = parseCondition(n["where"], path & ".where")
+  if n.hasKey("flatMap"): result.flatMap = expectString(n["flatMap"], path & ".flatMap")
+  if n.hasKey("groupBy"): result.groupBy = expectString(n["groupBy"], path & ".groupBy")
+
+proc parseTheme(n: JsonNode, path: string): Theme =
+  discard expectObject(n, path)
+  checkKeys(n, path, ["palette", "typography", "shape", "motion", "voice"])
+  for key in ["palette", "typography", "shape", "motion", "voice"]:
+    discard expectObject(reqField(n, key, path), path & "." & key)
+  result.node = n
+  result.voice = initTable[string, string]()
+  for k, v in n["voice"].pairs:
+    result.voice[k] = expectString(v, path & ".voice." & k)
+
+proc parseScreen(n: JsonNode, path: string): Screen =
+  discard expectObject(n, path)
+  checkKeys(n, path, ["id", "root"])
+  result.id = expectString(reqField(n, "id", path), path & ".id")
+  result.root = parseNode(reqField(n, "root", path), path & ".root")
+
+# --- semantic validation (roots, navigate targets, derived writes) ---------
+
+type
+  ValCtx = object
+    stateKeys: HashSet[string]
+    derivedNames: HashSet[string]
+    screenIds: HashSet[string]
+
+proc rootOf(pathStr, jsonPath: string): string =
+  try:
+    parsePath(pathStr).root
+  except PathParseError as e:
+    fail(jsonPath, e.msg)
+
+proc validateReadRoot(ctx: ValCtx, pathStr, jsonPath: string, inList: bool) =
+  let root = rootOf(pathStr, jsonPath)
+  if root == "$item" or root == "$index":
+    if not inList:
+      fail(jsonPath, "'" & root & "' used outside a list template")
+  elif root notin ctx.stateKeys and root notin ctx.derivedNames:
+    fail(jsonPath, "dangling path root '" & root & "' (not a state key or derived name)")
+
+proc validateWriteRoot(ctx: ValCtx, pathStr, jsonPath: string, inList: bool) =
+  let root = rootOf(pathStr, jsonPath)
+  if root == "$index":
+    fail(jsonPath, "cannot write to '$index'")
+  elif root == "$item":
+    if not inList:
+      fail(jsonPath, "'$item' used outside a list template")
+  elif root in ctx.derivedNames:
+    fail(jsonPath, "write to derived (read-only) path root '" & root & "'")
+  elif root notin ctx.stateKeys:
+    fail(jsonPath, "dangling write path root '" & root & "'")
+
+proc validateBindable(ctx: ValCtx, b: Bindable, jsonPath: string, inList: bool) =
+  if b.kind == bkBind:
+    validateReadRoot(ctx, b.path, jsonPath, inList)
+
+proc validateCondition(ctx: ValCtx, c: Condition, jsonPath: string, inList: bool) =
+  validateReadRoot(ctx, c.path, jsonPath & ".path", inList)
+  if c.op notin {opTruthy, opFalsy}:
+    validateBindable(ctx, c.value, jsonPath & ".value", inList)
+
+proc validateActions(ctx: ValCtx, actions: seq[Action], jsonPath: string, inList: bool) =
+  for i, a in actions:
+    let ap = jsonPath & "[" & $i & "]"
+    case a.kind
+    of akSet:
+      validateWriteRoot(ctx, a.setPath, ap & ".path", inList)
+      validateBindable(ctx, a.setValue, ap & ".value", inList)
+    of akToggle:
+      validateWriteRoot(ctx, a.togglePath, ap & ".path", inList)
+    of akAppend:
+      validateWriteRoot(ctx, a.appendPath, ap & ".path", inList)
+      validateBindable(ctx, a.appendValue, ap & ".value", inList)
+    of akRemoveAt:
+      validateWriteRoot(ctx, a.removePath, ap & ".path", inList)
+      validateBindable(ctx, a.removeIndex, ap & ".index", inList)
+    of akNavigate:
+      if a.screen notin ctx.screenIds:
+        fail(ap & ".screen", "navigate to unknown screen '" & a.screen & "'")
+    of akAlert:
+      validateBindable(ctx, a.message, ap & ".message", inList)
+
+proc validateNode(ctx: ValCtx, node: Node, jsonPath: string, inList: bool) =
+  case node.kind
+  of nkStack:
+    for i, c in node.children:
+      validateNode(ctx, c, jsonPath & ".children[" & $i & "]", inList)
+  of nkGrid:
+    for i, c in node.gridChildren:
+      validateNode(ctx, c, jsonPath & ".children[" & $i & "]", inList)
+  of nkText:
+    validateBindable(ctx, node.value, jsonPath & ".value", inList)
+  of nkImage:
+    validateBindable(ctx, node.src, jsonPath & ".src", inList)
+    validateBindable(ctx, node.alt, jsonPath & ".alt", inList)
+  of nkButton:
+    validateBindable(ctx, node.label, jsonPath & ".label", inList)
+    validateActions(ctx, node.onTap, jsonPath & ".onTap", inList)
+  of nkInput:
+    validateWriteRoot(ctx, node.bindPath, jsonPath & ".bind", inList)
+  of nkList:
+    validateReadRoot(ctx, node.source, jsonPath & ".source", inList)
+    validateNode(ctx, node.item, jsonPath & ".item", true)
+  of nkConditional:
+    validateCondition(ctx, node.cond, jsonPath & ".if", inList)
+    validateNode(ctx, node.thenNode, jsonPath & ".then", inList)
+    if node.elseNode != nil:
+      validateNode(ctx, node.elseNode, jsonPath & ".else", inList)
+  of nkSpacer:
+    discard
+
+proc validateDerivedFrom(ir: IR, seed: JsonNode) =
+  ## Statically ensure each derived reads from a state array (using the seed state).
+  for name, d in ir.derived:
+    let jp = "$.derived." & name & ".from"
+    let root = rootOf(d.fromPath, jp)
+    if not seed.hasKey(root):
+      fail(jp, "derived reads from unknown state root '" & root & "'")
+    var cur = seed
+    let p = parsePath(d.fromPath)
+    cur = seed[p.root]
+    var ok = true
+    for seg in p.segs:
+      case seg.kind
+      of psField:
+        if cur.kind == JObject and cur.hasKey(seg.name): cur = cur[seg.name] else: ok = false
+      of psIndexLit:
+        if cur.kind == JArray and seg.idx < cur.len: cur = cur[seg.idx] else: ok = false
+      of psIndexDyn:
+        ok = false
+      if not ok: break
+    if not ok or cur.kind != JArray:
+      fail(jp, "derived 'from' path '" & d.fromPath & "' does not resolve to a state array")
+
+# --- top level -------------------------------------------------------------
+
+proc parseIR*(root: JsonNode): IR =
+  ## Parse and strictly validate an IR document. Raises IrError with a pathed message.
+  discard expectObject(root, "$")
+  checkKeys(root, "$", ["irVersion", "meta", "theme", "state", "derived", "screens", "entry"])
+
+  result.irVersion = expectString(reqField(root, "irVersion", "$"), "$.irVersion")
+  if result.irVersion != "0.1":
+    fail("$.irVersion", "unsupported irVersion '" & result.irVersion & "' (expected '0.1')")
+
+  let meta = expectObject(reqField(root, "meta", "$"), "$.meta")
+  checkKeys(meta, "$.meta", ["name", "id"])
+  result.metaName = expectString(reqField(meta, "name", "$.meta"), "$.meta.name")
+  result.metaId = expectString(reqField(meta, "id", "$.meta"), "$.meta.id")
+
+  result.theme = parseTheme(reqField(root, "theme", "$"), "$.theme")
+
+  result.state = expectObject(reqField(root, "state", "$"), "$.state")
+
+  result.derived = initOrderedTable[string, Derived]()
+  if root.hasKey("derived"):
+    let der = expectObject(root["derived"], "$.derived")
+    for name, d in der.pairs:
+      result.derived[name] = parseDerived(d, "$.derived." & name)
+
+  let screens = expectArray(reqField(root, "screens", "$"), "$.screens")
+  if screens.len < 1: fail("$.screens", "at least one screen is required")
+  for i in 0 ..< screens.len:
+    result.screens.add parseScreen(screens[i], "$.screens[" & $i & "]")
+
+  result.entry = expectString(reqField(root, "entry", "$"), "$.entry")
+
+  # --- semantic validation ---
+  var ctx = ValCtx(
+    stateKeys: initHashSet[string](),
+    derivedNames: initHashSet[string](),
+    screenIds: initHashSet[string]())
+  for k in result.state.keys: ctx.stateKeys.incl k
+  for name in result.derived.keys: ctx.derivedNames.incl name
+  var seenScreen = initHashSet[string]()
+  for s in result.screens:
+    if s.id in seenScreen:
+      fail("$.screens", "duplicate screen id '" & s.id & "'")
+    seenScreen.incl s.id
+    ctx.screenIds.incl s.id
+
+  # state key / derived name collision is ambiguous for path resolution
+  for name in ctx.derivedNames:
+    if name in ctx.stateKeys:
+      fail("$.derived." & name, "derived name collides with a state key '" & name & "'")
+
+  validateDerivedFrom(result, result.state)
+
+  for i, s in result.screens:
+    validateNode(ctx, s.root, "$.screens[" & $i & "].root", false)
+
+  if result.entry notin ctx.screenIds:
+    fail("$.entry", "entry references unknown screen '" & result.entry & "'")
+
+proc parseIRString*(s: string): IR =
+  parseIR(parseJson(s))

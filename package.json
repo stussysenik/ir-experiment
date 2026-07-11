@@ -1,0 +1,15 @@
+{
+  "name": "ir-experiment",
+  "private": true,
+  "version": "0.1.0",
+  "description": "IR Runtime v0 — declarative JSON app runtime with a Nim core.",
+  "type": "module",
+  "scripts": {
+    "validate": "node scripts/validate.mjs",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.61.1",
+    "ajv": "^8.17.1"
+  }
+}

@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# The single definition of done. `scripts/verify.sh mN` runs milestone N's acceptance
+# checks plus all earlier ones. Exit 0 = that milestone is green.
+set -euo pipefail
+
+export PATH="$HOME/.local/bin:$HOME/.nimble/bin:$PATH"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+step() { printf '\n\033[1m▶ %s\033[0m\n' "$*"; }
+ok()   { printf '\033[32m✓ %s\033[0m\n' "$*"; }
+
+# ---------------------------------------------------------------------------
+m1() {
+  step "M1.1  schema validity of the reference fixture"
+  node scripts/validate.mjs
+  ok "reference fixture matches schema/ir.schema.json"
+
+  step "M1.2  core test suite on the C backend (nim c -r)"
+  nim c -r --hints:off tests/test_core.nim
+  ok "C backend core tests pass"
+
+  step "M1.3  core test suite on the JS backend (nim js + node)"
+  nim js --hints:off -d:nodejs -o:tests/test_core.js tests/test_core.nim
+  node tests/test_core.js
+  ok "JS backend core tests pass"
+}
+
+# ---------------------------------------------------------------------------
+m2() {
+  step "M2.1  build the web app (nim js -> web/app.js)"
+  nim js --hints:off -o:web/app.js src/app.nim
+  ok "app.js built"
+
+  step "M2.2  Playwright suite (renderer flow)"
+  npx playwright test e2e/meal-shamer.spec.ts
+  ok "renderer e2e pass"
+}
+
+# ---------------------------------------------------------------------------
+m3() {
+  step "M3.1  Playwright theme-swap suite (styles + voice change, zero structural diff)"
+  npx playwright test e2e/theme-swap.spec.ts
+  ok "theme-swap e2e pass"
+}
+
+# ---------------------------------------------------------------------------
+m4() {
+  step "M4  native shell build + generation-loop scorecard"
+  bash scripts/m4.sh
+  ok "M4 checks pass"
+}
+
+MILESTONE="${1:-}"
+case "$MILESTONE" in
+  m1) m1 ;;
+  m2) m1; m2 ;;
+  m3) m1; m2; m3 ;;
+  m4) m1; m2; m3; m4 ;;
+  *) echo "usage: scripts/verify.sh m1|m2|m3|m4" >&2; exit 2 ;;
+esac
+
+printf '\n\033[1;32m=== %s GREEN ===\033[0m\n' "$MILESTONE"

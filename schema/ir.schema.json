@@ -1,0 +1,339 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ir-experiment/ir.schema.json",
+  "title": "IR v0",
+  "description": "Declarative JSON IR describing a universal app: screens, layout, state, derived collections, actions, and a fully separable theme. Interpreted live by the runtime; the runtime never special-cases any particular app.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["irVersion", "meta", "theme", "state", "screens", "entry"],
+  "properties": {
+    "irVersion": { "const": "0.1" },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "id"],
+      "properties": {
+        "name": { "type": "string" },
+        "id": { "type": "string", "pattern": "^[a-z0-9-]+$" }
+      }
+    },
+    "theme": { "$ref": "#/$defs/theme" },
+    "state": { "type": "object" },
+    "derived": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/derived" }
+    },
+    "screens": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/screen" }
+    },
+    "entry": { "type": "string" }
+  },
+  "$defs": {
+    "op": { "enum": ["eq", "neq", "gt", "lt", "truthy", "falsy"] },
+
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$bind"],
+      "properties": { "$bind": { "type": "string" } }
+    },
+    "copy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$copy"],
+      "properties": { "$copy": { "type": "string" } }
+    },
+
+    "bindableString": {
+      "oneOf": [
+        { "type": "string" },
+        { "$ref": "#/$defs/binding" },
+        { "$ref": "#/$defs/copy" }
+      ]
+    },
+    "bindableInt": {
+      "oneOf": [
+        { "type": "integer" },
+        { "$ref": "#/$defs/binding" }
+      ]
+    },
+    "scalar": {
+      "oneOf": [
+        { "type": "string" },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" },
+        { "$ref": "#/$defs/binding" },
+        { "$ref": "#/$defs/copy" }
+      ]
+    },
+
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "op"],
+      "properties": {
+        "path": { "type": "string" },
+        "op": { "$ref": "#/$defs/op" },
+        "value": { "$ref": "#/$defs/scalar" }
+      }
+    },
+
+    "derived": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from"],
+      "properties": {
+        "from": { "type": "string" },
+        "where": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "op"],
+          "properties": {
+            "path": { "type": "string" },
+            "op": { "$ref": "#/$defs/op" },
+            "value": { "$ref": "#/$defs/scalar" }
+          }
+        },
+        "flatMap": { "type": "string" },
+        "groupBy": { "type": "string" }
+      }
+    },
+
+    "theme": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["palette", "typography", "shape", "motion", "voice"],
+      "properties": {
+        "palette": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bg", "surface", "primary", "accent", "text", "muted"],
+          "properties": {
+            "bg": { "type": "string" },
+            "surface": { "type": "string" },
+            "primary": { "type": "string" },
+            "accent": { "type": "string" },
+            "text": { "type": "string" },
+            "muted": { "type": "string" }
+          }
+        },
+        "typography": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["titleFont", "bodyFont", "scale"],
+          "properties": {
+            "titleFont": { "type": "string" },
+            "bodyFont": { "type": "string" },
+            "scale": { "type": "number" }
+          }
+        },
+        "shape": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["radius", "borderWidth"],
+          "properties": {
+            "radius": { "type": "string" },
+            "borderWidth": { "type": "string" }
+          }
+        },
+        "motion": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["transition", "confetti"],
+          "properties": {
+            "transition": { "type": "string" },
+            "confetti": { "type": "boolean" }
+          }
+        },
+        "voice": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+
+    "screen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "root"],
+      "properties": {
+        "id": { "type": "string" },
+        "root": { "$ref": "#/$defs/node" }
+      }
+    },
+
+    "action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["do", "path", "value"],
+          "properties": {
+            "do": { "const": "set" },
+            "path": { "type": "string" },
+            "value": { "$ref": "#/$defs/scalar" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["do", "path"],
+          "properties": {
+            "do": { "const": "toggle" },
+            "path": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["do", "path", "value"],
+          "properties": {
+            "do": { "const": "append" },
+            "path": { "type": "string" },
+            "value": { "$ref": "#/$defs/scalar" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["do", "path", "index"],
+          "properties": {
+            "do": { "const": "removeAt" },
+            "path": { "type": "string" },
+            "index": { "$ref": "#/$defs/bindableInt" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["do", "screen"],
+          "properties": {
+            "do": { "const": "navigate" },
+            "screen": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["do", "message"],
+          "properties": {
+            "do": { "const": "alert" },
+            "message": { "$ref": "#/$defs/bindableString" }
+          }
+        }
+      ]
+    },
+
+    "node": {
+      "type": "object",
+      "required": ["type"],
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "required": ["type", "direction", "children"],
+          "properties": {
+            "type": { "const": "stack" },
+            "id": { "type": "string" },
+            "styleHints": { "type": "array", "items": { "type": "string" } },
+            "direction": { "enum": ["vertical", "horizontal"] },
+            "children": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+            "gap": { "type": "string" },
+            "align": { "type": "string" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type", "columns", "children"],
+          "properties": {
+            "type": { "const": "grid" },
+            "id": { "type": "string" },
+            "styleHints": { "type": "array", "items": { "type": "string" } },
+            "columns": { "type": "integer", "minimum": 1 },
+            "children": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+            "gap": { "type": "string" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type", "value"],
+          "properties": {
+            "type": { "const": "text" },
+            "id": { "type": "string" },
+            "styleHints": { "type": "array", "items": { "type": "string" } },
+            "value": { "$ref": "#/$defs/bindableString" },
+            "variant": { "enum": ["title", "body", "caption", "whimsy"] }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type", "src", "alt"],
+          "properties": {
+            "type": { "const": "image" },
+            "id": { "type": "string" },
+            "styleHints": { "type": "array", "items": { "type": "string" } },
+            "src": { "$ref": "#/$defs/bindableString" },
+            "alt": { "$ref": "#/$defs/bindableString" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type", "label", "onTap"],
+          "properties": {
+            "type": { "const": "button" },
+            "id": { "type": "string" },
+            "styleHints": { "type": "array", "items": { "type": "string" } },
+            "label": { "$ref": "#/$defs/bindableString" },
+            "onTap": { "type": "array", "items": { "$ref": "#/$defs/action" } }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type", "bind"],
+          "properties": {
+            "type": { "const": "input" },
+            "id": { "type": "string" },
+            "styleHints": { "type": "array", "items": { "type": "string" } },
+            "bind": { "type": "string" },
+            "placeholder": { "type": "string" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type", "source", "item"],
+          "properties": {
+            "type": { "const": "list" },
+            "id": { "type": "string" },
+            "styleHints": { "type": "array", "items": { "type": "string" } },
+            "source": { "type": "string" },
+            "item": { "$ref": "#/$defs/node" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type", "if", "then"],
+          "properties": {
+            "type": { "const": "conditional" },
+            "id": { "type": "string" },
+            "styleHints": { "type": "array", "items": { "type": "string" } },
+            "if": { "$ref": "#/$defs/condition" },
+            "then": { "$ref": "#/$defs/node" },
+            "else": { "$ref": "#/$defs/node" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "spacer" },
+            "id": { "type": "string" },
+            "styleHints": { "type": "array", "items": { "type": "string" } },
+            "size": { "type": "string" }
+          }
+        }
+      ]
+    }
+  }
+}

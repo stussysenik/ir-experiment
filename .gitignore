@@ -1,0 +1,12 @@
+nimcache/
+*.js
+!web/**/*.js
+node_modules/
+gen/log.jsonl
+dist/
+*.o
+shell/main
+build/
+test-results/
+playwright-report/
+.playwright/

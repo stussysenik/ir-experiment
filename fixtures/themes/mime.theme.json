@@ -1,0 +1,19 @@
+{
+  "palette": {
+    "bg": "#FFFFFF",
+    "surface": "#FFFFFF",
+    "primary": "#111111",
+    "accent": "#111111",
+    "text": "#111111",
+    "muted": "#8A8A8A"
+  },
+  "typography": { "titleFont": "'Courier New', monospace", "bodyFont": "'Courier New', monospace", "scale": 1.05 },
+  "shape": { "radius": "0px", "borderWidth": "3px" },
+  "motion": { "transition": "120ms steps(4, end)", "confetti": false },
+  "voice": {
+    "missedMeal": "…(the mime clutches an invisible pan, and weeps in perfect silence)…",
+    "cooked": "…(a single triumphant nod, hands pressed to an unseen wall)…",
+    "groceryHeader": "— une liste, drawn upon the air —",
+    "detailNote": "…(the mime mouths a recipe no one can hear)…"
+  }
+}
