@@ -139,6 +139,18 @@ suite "state — derived writes rejected at runtime":
     expect StateError:
       store.setPath("groceries[0].items", nil, %*[])
 
+suite "state — M5 state-preserving morph":
+  test "overlapping keys carried, old-only dropped, new-only kept from new IR":
+    let newIr = parseIRString(mealShamer)          # the app we are morphing INTO
+    var prev = parseJson(mealShamer)["state"]      # the running store's state
+    prev["meals"][0]["cooked"] = %true             # the user had cooked m0
+    prev["ghostOnly"] = %"gone"                    # a key only the OLD app had
+    prev.delete("today")                           # make `today` exist only in the NEW IR
+    carryForwardState(newIr, prev)
+    check newIr.state["meals"][0]["cooked"].getBool == true # overlap carried forward
+    check not newIr.state.hasKey("ghostOnly")               # old-only dropped
+    check newIr.state.hasKey("today")                       # new-only initialized from new IR
+
 suite "conditions — shame logic":
   test "past + uncooked is a missed meal; future is not":
     let ir = parseIRString(mealShamer)

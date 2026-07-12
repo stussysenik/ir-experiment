@@ -197,6 +197,14 @@ proc newRenderer*(ir: IR, rootId: string = "root"): Renderer =
   applyTheme(r)
   renderScreen(r)
 
+proc remountIR*(old: Renderer, ir: IR, rootId = "root"): Renderer =
+  ## §M5.b state-preserving morph: build a fresh renderer for a newly-generated IR, but
+  ## carry forward the current store's value for every top-level state key present in both.
+  ## Structure/theme come from the new IR; overlapping data survives the swap.
+  if old != nil:
+    carryForwardState(ir, old.store.state)
+  newRenderer(ir, rootId)
+
 proc setTheme*(r: Renderer, themeJson: string) =
   ## Live theme swap (§M3): re-style and re-voice with zero structural change.
   let node = parseJson(themeJson)

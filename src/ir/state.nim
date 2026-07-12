@@ -335,3 +335,14 @@ proc newStore*(ir: IR): Store =
     voice: ir.theme.voice,
     subs: @[])
   recompute(result)
+
+proc carryForwardState*(ir: IR, prev: JsonNode) =
+  ## §M5.b state-preserving morph. Overwrite each top-level `state` key of the new IR with
+  ## the previous store's value where BOTH have the key; new-only keys keep their init;
+  ## old-only keys are dropped (they simply aren't in the new IR). Derived collections
+  ## are never carried — `newStore` recomputes them from the merged state.
+  if prev == nil or prev.kind != JObject: return
+  var keys: seq[string]
+  for k in ir.state.keys: keys.add k
+  for k in keys:
+    if prev.hasKey(k): ir.state[k] = prev[k]

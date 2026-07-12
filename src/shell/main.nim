@@ -13,8 +13,8 @@
 when defined(js):
   {.error: "shell/main is the native target".}
 
-import std/[json, base64, os]
-import ../gen/client
+import std/[json, base64, os, strutils]
+import ../gen/provider
 
 # --- webview binding (old struct-based C API) ------------------------------
 
@@ -85,11 +85,24 @@ proc dataUrl(): string =
 
 # --- native <- JS bridge ----------------------------------------------------
 
-var apiKey: string
+var prov: Provider
 var logFile: string
+var mounted = false ## first successful generate resets (#root empty); later ones morph.
+
+var busy = false ## generation blocks the UI thread; ignore re-entrant submits while it runs.
 
 proc setStatus(w: Webview, msg: string) =
   discard webviewEval(w, cstring("window.__genStatus(" & $(%msg) & ")"))
+  # The generate call below blocks this (the UI) thread, so pump the loop non-blocking
+  # until the status actually paints — otherwise the window just looks hung.
+  for _ in 1 .. 12: discard webviewLoop(w, 0)
+
+proc missingKeyName(): string =
+  ## Name whichever key the resolved provider needs (both, when none is available).
+  case prov.name
+  of "cerebras": "CEREBRAS_API_KEY"
+  of "anthropic": "ANTHROPIC_API_KEY"
+  else: "CEREBRAS_API_KEY or ANTHROPIC_API_KEY"
 
 proc onInvoke(w: ptr WebviewObj, arg: cstring) {.cdecl.} =
   ## Receives window.external.invoke payloads from the prompt bar.
@@ -97,22 +110,28 @@ proc onInvoke(w: ptr WebviewObj, arg: cstring) {.cdecl.} =
   try: req = parseJson($arg)
   except CatchableError: return
   if req{"cmd"}.getStr != "generate": return
+  if busy: return
   let prompt = req{"prompt"}.getStr
-  if apiKey.len == 0:
-    setStatus(w, "No ANTHROPIC_API_KEY set — cannot generate.")
+  if prov.key.len == 0:
+    setStatus(w, "No " & missingKeyName() & " set — cannot generate.")
     return
-  setStatus(w, "Asking Claude…")
-  let outcome = generateApp(apiKey, prompt, logFile)
+  setStatus(w, "Asking " & prov.name.capitalizeAscii & " (" & prov.model & ")…")
+  busy = true
+  let outcome = prov.call(prov.key, prompt, logFile)
+  busy = false
   if outcome.valid:
     let irText = $outcome.ir
-    discard webviewEval(w, cstring("window.__mountIR(" & $(%irText) & ")"))
+    # first generation resets; a second prompt morphs the app, preserving overlapping state.
+    let hook = if mounted: "window.__remountIR(" else: "window.__mountIR("
+    discard webviewEval(w, cstring(hook & $(%irText) & ")"))
+    mounted = true
     setStatus(w, "Rendered (attempt " & $outcome.attempts & ").")
   else:
     let why = if outcome.errorPaths.len > 0: outcome.errorPaths[^1] else: "unknown error"
     setStatus(w, "Could not produce valid IR: " & why)
 
 proc main() =
-  apiKey = getEnv("ANTHROPIC_API_KEY")
+  prov = resolveProvider()
   logFile = getEnv("IR_GEN_LOG", "gen/log.jsonl")
   let url = dataUrl()
   var wv = WebviewObj(

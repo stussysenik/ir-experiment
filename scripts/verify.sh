@@ -51,13 +51,25 @@ m4() {
   ok "M4 checks pass"
 }
 
+# ---------------------------------------------------------------------------
+m5() {
+  step "M5.c  state-preserving morph e2e (cook a meal → __remountIR → cooked survives)"
+  npx playwright test e2e/morph.spec.ts
+  ok "morph e2e pass"
+
+  step "M5  provider layer + Cerebras scorecard + native shell build"
+  bash scripts/m5.sh
+  ok "M5 checks pass"
+}
+
 MILESTONE="${1:-}"
 case "$MILESTONE" in
   m1) m1 ;;
   m2) m1; m2 ;;
   m3) m1; m2; m3 ;;
   m4) m1; m2; m3; m4 ;;
-  *) echo "usage: scripts/verify.sh m1|m2|m3|m4" >&2; exit 2 ;;
+  m5) m1; m2; m3; m4; m5 ;;
+  *) echo "usage: scripts/verify.sh m1|m2|m3|m4|m5" >&2; exit 2 ;;
 esac
 
 printf '\n\033[1;32m=== %s GREEN ===\033[0m\n' "$MILESTONE"

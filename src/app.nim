@@ -20,11 +20,20 @@ proc setThemeHook(t: cstring) =
     setTheme(renderer, $t)
 
 proc mountIRHook(t: cstring) =
-  ## Mount a freshly-generated IR document (used by the native shell after a successful
-  ## generate). Invalid IR surfaces its pathed error instead of crashing.
+  ## Mount a freshly-generated IR document with RESET semantics (first generation): a fresh
+  ## store from the new IR's `state`. Invalid IR surfaces its pathed error instead of crashing.
   try:
     let ir = parseIRString($t)
     renderer = newRenderer(ir, "root")
+  except CatchableError as e:
+    setRootError("Invalid IR: " & e.msg)
+
+proc remountIRHook(t: cstring) =
+  ## Morph the running app into a new IR while PRESERVING overlapping state (§M5.b): a
+  ## second prompt reshapes structure/theme without wiping the user's data.
+  try:
+    let ir = parseIRString($t)
+    renderer = remountIR(renderer, ir, "root")
   except CatchableError as e:
     setRootError("Invalid IR: " & e.msg)
 
@@ -33,6 +42,7 @@ proc boot() =
   renderer = newRenderer(ir, "root")
   {.emit: "window.__setTheme = function(t){ `setThemeHook`(t); };".}
   {.emit: "window.__mountIR = function(t){ `mountIRHook`(t); };".}
+  {.emit: "window.__remountIR = function(t){ `remountIRHook`(t); };".}
   {.emit: "window.__ready = true;".}
 
 boot()

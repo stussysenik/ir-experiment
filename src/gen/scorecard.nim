@@ -1,9 +1,10 @@
-## Generation-loop scorecard (§M4 acceptance b). Runs 10 varied app prompts through the
-## generate + one-repair pipeline headlessly and prints a scorecard. Requires
-## ANTHROPIC_API_KEY; skips gracefully (exit 0) without one so M1–M3 still verify.
+## Generation-loop scorecard (§M4 acceptance b, §M5.c). Runs 10 varied app prompts through
+## the generate + one-repair pipeline headlessly and prints a scorecard. Drives whichever
+## provider `resolveProvider()` picks (Cerebras by default in M5); skips gracefully (exit 0)
+## if no provider key is set, so M1–M4 still verify without one.
 
 import std/[os, strutils]
-import ../gen/client
+import ../gen/provider
 
 const prompts = [
   "A weekly meal planner where I can mark meals cooked and see a grocery list.",
@@ -19,23 +20,27 @@ const prompts = [
 ]
 
 proc main() =
-  let key = getEnv("ANTHROPIC_API_KEY")
+  let prov = resolveProvider()
   let logFile = getEnv("IR_GEN_LOG", "gen/log.jsonl")
-  if key.len == 0:
-    echo "SKIP: ANTHROPIC_API_KEY not set — generation scorecard skipped (M1–M3 still verify)."
+  if prov.key.len == 0:
+    echo "SKIP: no generation provider key set (CEREBRAS_API_KEY or ANTHROPIC_API_KEY) — ",
+         "scorecard skipped (M1–M4 still verify)."
     quit(0)
 
-  echo "Running ", prompts.len, " prompts through generate + repair (<= ", maxAttempts, " attempts each)…\n"
+  echo "Provider: ", prov.name, "   model: ", prov.model
+  echo "Running ", prompts.len, " prompts through generate + repair (<= ", maxAttempts,
+       " attempts each)…\n"
   var passed = 0
   for i, p in prompts:
-    let o = generateApp(key, p, logFile)
+    let o = prov.call(prov.key, p, logFile)
     let mark = if o.valid: "PASS" else: "FAIL"
     echo align($(i + 1), 2), ". [", mark, "] attempts=", o.attempts, "  ", p
     if not o.valid and o.errorPaths.len > 0:
       echo "      last error: ", o.errorPaths[^1]
     if o.valid: inc passed
 
-  echo "\nScorecard: ", passed, "/", prompts.len, " valid within <= ", maxAttempts, " attempts"
+  echo "\nScorecard: ", passed, "/", prompts.len, " valid within <= ", maxAttempts,
+       " attempts (", prov.name, " ", prov.model, ")"
   if passed >= 7:
     echo "RESULT: PASS (>= 7/10)"
     quit(0)

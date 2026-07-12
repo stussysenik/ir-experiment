@@ -1,0 +1,48 @@
+{
+  "irVersion": "0.1",
+  "meta": { "name": "Morph Checklist", "id": "morph" },
+  "theme": {
+    "palette": { "bg": "#101418", "surface": "#1b2129", "primary": "#7fd1ae", "accent": "#e0a458", "text": "#eef2f5", "muted": "#8a97a4" },
+    "typography": { "titleFont": "Georgia, serif", "bodyFont": "system-ui, sans-serif", "scale": 1.0 },
+    "shape": { "radius": "6px", "borderWidth": "1px" },
+    "motion": { "transition": "160ms ease", "confetti": false },
+    "voice": { "cooked": "Done.", "missedMeal": "Still waiting." }
+  },
+  "state": {
+    "meals": [],
+    "heading": "Weekly Checklist"
+  },
+  "screens": [
+    {
+      "id": "main",
+      "root": {
+        "type": "stack",
+        "direction": "vertical",
+        "gap": "10px",
+        "children": [
+          { "type": "text", "variant": "title", "value": { "$bind": "heading" } },
+          {
+            "type": "list",
+            "source": "meals",
+            "item": {
+              "type": "stack",
+              "direction": "horizontal",
+              "gap": "8px",
+              "styleHints": ["row"],
+              "children": [
+                { "type": "text", "value": { "$bind": "$item.name" } },
+                {
+                  "type": "conditional",
+                  "if": { "path": "$item.cooked", "op": "truthy" },
+                  "then": { "type": "text", "styleHints": ["done"], "value": "cooked" },
+                  "else": { "type": "text", "styleHints": ["todo"], "value": "raw" }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "entry": "main"
+}

@@ -3,6 +3,12 @@ nimcache/
 web/app.js
 node_modules/
 gen/log.jsonl
+gen/history/
+tests/test_core
+tests/test_genloop
+tests/test_graph
+.env.local
+.env.*.local
 dist/
 *.o
 shell/main

@@ -74,7 +74,10 @@ html, body {
 }
 
 /* --- symmetry (Wes Anderson) --- */
-.sh-symmetrical { text-align: center; align-self: center; }
+/* margin-inline, not align-self: `align-self` centers on the cross axis, which is
+   horizontal in a flex column but VERTICAL in a grid — staggering unequal-height cards.
+   Auto inline margins center horizontally in both. */
+.sh-symmetrical { text-align: center; margin-inline: auto; }
 .sh-screen { }
 
 /* --- buttons --- */
