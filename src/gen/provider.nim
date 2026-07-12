@@ -11,7 +11,7 @@ import ./cerebras
 export core
 
 type
-  GenFn* = proc(apiKey, prompt, logFile: string): GenOutcome {.nimcall.}
+  GenFn* = proc(apiKey, prompt, logFile: string, events: EventFn): GenOutcome {.nimcall.}
 
   Provider* = object
     name*: string   ## "cerebras" | "anthropic" | "none"

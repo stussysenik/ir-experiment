@@ -17,13 +17,36 @@ const
 
 proc modelName*(): string = getEnv("CEREBRAS_MODEL", defaultModel)
 
+proc repairTurns*(repairErr, lastContent: string): JsonNode =
+  ## The messages appended before a repair attempt — pure, so the repair *strategy* is
+  ## testable without a key. Two distinct failures need two distinct turns:
+  ##
+  ## - Invalid IR: replay the model's own JSON, hand back the pathed error, ask for a fix.
+  ## - Truncated IR: the body is unfinished, not wrong. Replaying it would re-teach the very
+  ##   document that overran the limit, so we replay nothing and ask for a smaller one.
+  result = newJArray()
+  if repairErr.len == 0: return
+  if isTruncation(repairErr):
+    result.add %*{"role": "user", "content":
+      "Your previous JSON was cut off at the token limit. Re-emit the complete app more " &
+      "compactly: fewer sample items in state, same screens."}
+    return
+  if lastContent.len == 0: return
+  result.add %*{"role": "assistant", "content": lastContent}
+  result.add %*{"role": "user", "content":
+    "The IR failed validation: " & repairErr &
+    "\nRe-emit the full corrected JSON object, nothing else."}
+
 when not defined(js):
   import std/httpclient
 
-  proc callCerebras(apiKey, model: string, messages: JsonNode): string =
-    ## One chat completion; returns choices[0].message.content. Transparently waits out
-    ## 429 rate-limit responses (honoring Retry-After) so pacing never consumes a repair
-    ## attempt; raises on any other non-2xx or a malformed body.
+  proc callCerebras(apiKey, model: string, messages: JsonNode,
+                    events: EventFn): tuple[content, finish: string] =
+    ## One chat completion; returns choices[0].message.content plus its finish_reason
+    ## ("length" ⇒ the JSON is cut off). Transparently waits out 429 rate-limit responses
+    ## (honoring Retry-After) so pacing never consumes a repair attempt — announcing each
+    ## wait, since an unannounced multi-minute sleep is indistinguishable from a hang.
+    ## Raises on any other non-2xx or a malformed body.
     var client = newHttpClient(timeout = 120_000)
     defer: client.close()
     client.headers = newHttpHeaders({
@@ -45,35 +68,37 @@ when not defined(js):
         let ra = ($r.headers.getOrDefault("retry-after")).strip()
         if ra.len > 0:
           try: waitS = max(1, parseInt(ra)) except ValueError: discard
-        sleep(min(waitS, 65) * 1000)
+        waitS = min(waitS, 65)
+        events.emit(%*{"ev": "rateLimited", "waitS": waitS})
+        sleep(waitS * 1000)
         continue
       if code < 200 or code >= 300:
         raise newException(IOError, $code & " " & r.status & ": " & r.body)
       let parsed = parseJson(r.body)
       if parsed{"choices"}.kind != JArray or parsed["choices"].len == 0:
         raise newException(ValueError, "no choices in Cerebras response")
-      return parsed["choices"][0]{"message"}{"content"}.getStr
+      let choice = parsed["choices"][0]
+      return (choice{"message"}{"content"}.getStr, choice{"finish_reason"}.getStr)
 
-  proc generateApp*(apiKey, prompt: string, logFile = ""): GenOutcome =
-    ## Full generate + one repair round-trip via Cerebras. Logs every attempt to `logFile`.
+  proc generateApp*(apiKey, prompt, logFile: string, events: EventFn = nil): GenOutcome =
+    ## Full generate + one repair round-trip via Cerebras. Logs every attempt to `logFile`
+    ## and announces each one on `events`.
     let model = modelName()
     var messages = %*[
       {"role": "system", "content": systemPrompt},
       {"role": "user", "content": "Build an app for this request:\n\n" & prompt}]
     var lastContent = ""
     proc attempt(repairErr: string): AttemptResult =
-      if repairErr.len > 0 and lastContent.len > 0:
-        # repair turn: replay the model's raw JSON, then hand back the pathed error
-        messages.add %*{"role": "assistant", "content": lastContent}
-        messages.add %*{"role": "user", "content":
-          "The IR failed validation: " & repairErr &
-          "\nRe-emit the full corrected JSON object, nothing else."}
+      for m in repairTurns(repairErr, lastContent): messages.add m
       try:
-        let content = callCerebras(apiKey, model, messages)
+        let (content, finish) = callCerebras(apiKey, model, messages, events)
+        if finish == "length":
+          lastContent = ""   ## nothing to replay: the body is unfinished, not wrong
+          return (nil.JsonNode, truncErr)
         lastContent = content
         (parseJson(content), "")
       except JsonParsingError as e:
         (nil.JsonNode, "response was not valid JSON: " & e.msg)
       except CatchableError as e:
         (nil.JsonNode, e.msg)
-    runGenLoop(prompt, logFile, "cerebras", model, attempt)
+    runGenLoop(prompt, logFile, "cerebras", model, attempt, events)

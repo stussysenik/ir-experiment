@@ -49,8 +49,11 @@ when not defined(js):
       "messages": messages}
     parseJson(client.postContent(apiUrl, $body))
 
-  proc generateApp*(apiKey, prompt: string, logFile = ""): GenOutcome =
-    ## Full generate + one repair round-trip via Claude. Logs every attempt to `logFile`.
+  proc generateApp*(apiKey, prompt, logFile: string, events: EventFn = nil): GenOutcome =
+    ## Full generate + one repair round-trip via Claude. Logs every attempt to `logFile`
+    ## and announces each one on `events`. (No truncation branch: a `max_tokens` stop yields
+    ## no `tool_use` block at all, which the loop already reports as "no IR object was
+    ## produced" and repairs without replaying anything.)
     var messages = %*[ {"role": "user",
       "content": "Build an app for this request:\n\n" & prompt} ]
     var lastCandidate: JsonNode = nil
@@ -72,4 +75,4 @@ when not defined(js):
         (input, "")
       except CatchableError as e:
         (nil.JsonNode, e.msg)
-    runGenLoop(prompt, logFile, "anthropic", model, attempt)
+    runGenLoop(prompt, logFile, "anthropic", model, attempt, events)

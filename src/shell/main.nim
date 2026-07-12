@@ -117,7 +117,7 @@ proc onInvoke(w: ptr WebviewObj, arg: cstring) {.cdecl.} =
     return
   setStatus(w, "Asking " & prov.name.capitalizeAscii & " (" & prov.model & ")…")
   busy = true
-  let outcome = prov.call(prov.key, prompt, logFile)
+  let outcome = prov.call(prov.key, prompt, logFile, nil)
   busy = false
   if outcome.valid:
     let irText = $outcome.ir

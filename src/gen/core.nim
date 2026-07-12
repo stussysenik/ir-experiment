@@ -7,11 +7,16 @@
 ## decision. `validateCandidate` is pure (no network) so the mechanism is unit-testable
 ## offline; only the HTTP call inside a provider needs a key.
 
-import std/[json, times]
+import std/[json, times, monotimes, strutils]
 import ../ir/parse
 
 const
   maxAttempts* = 2
+
+  truncErr* = "output truncated at max_tokens"
+    ## The one transport error the repair turn must handle specially: a body cut off at the
+    ## token limit is not *wrong*, it is *unfinished*. Replaying it teaches the model to
+    ## re-emit the same oversized document (observed: two attempts, both `} expected`).
 
 const irSchemaJson* = staticRead("../../schema/ir.schema.json")
 
@@ -90,6 +95,19 @@ type
     ## prior attempt's pathed validation error so the provider can append a repair turn to
     ## its own (provider-specific) message history before calling the model again.
 
+  EventFn* = proc(ev: JsonNode) {.closure.}
+    ## Sink for the generation event stream (§M6.b): one vocabulary feeding the status line,
+    ## the activity panel, and the log. Nil-safe — pass nothing and generation is silent.
+    ## `attemptStart` / `attemptResult` / `accepted` / `failed` come from the loop below;
+    ## transports add `rateLimited` for waits the user would otherwise experience as a hang.
+
+proc emit*(events: EventFn, ev: JsonNode) =
+  if events != nil: events(ev)
+
+proc isTruncation*(err: string): bool =
+  ## True for the loop's own "transport: "-prefixed form as well as the bare message.
+  truncErr in err
+
 proc validateCandidate*(irJson: JsonNode): tuple[valid: bool, err: string] =
   ## Pure validation: run the same strict parser the runtime uses. No network.
   if irJson == nil or irJson.kind != JObject:
@@ -101,33 +119,44 @@ proc validateCandidate*(irJson: JsonNode): tuple[valid: bool, err: string] =
     (false, e.msg)
 
 proc logAttempt*(logFile, provider, model, prompt: string, attempt: int,
-                 ok: bool, err: string) =
+                 ok: bool, err: string, ms: int) =
   if logFile.len == 0: return
   let rec = %*{
     "ts": now().format("yyyy-MM-dd'T'HH:mm:ss"),
     "provider": provider, "model": model,
-    "prompt": prompt, "attempt": attempt, "valid": ok,
+    "prompt": prompt, "attempt": attempt, "valid": ok, "ms": ms,
     "error": (if ok: "" else: err)}
   let f = open(logFile, fmAppend)
   defer: f.close()
   f.writeLine($rec)
 
-proc runGenLoop*(prompt, logFile, provider, model: string, attempt: AttemptFn): GenOutcome =
+proc runGenLoop*(prompt, logFile, provider, model: string, attempt: AttemptFn,
+                 events: EventFn = nil): GenOutcome =
   ## The provider-agnostic ≤2-attempt generate + repair loop. Unchanged across providers:
-  ## only `attempt` (how one round-trip calls a model) is swapped.
+  ## only `attempt` (how one round-trip calls a model) is swapped. Every decision it makes
+  ## is announced on `events`, so the log, the status line and the activity panel are three
+  ## views of one stream rather than three reimplementations of the loop's state.
   result.prompt = prompt
   var priorErr = ""
   for n in 1 .. maxAttempts:
     result.attempts = n
+    events.emit(%*{"ev": "attemptStart", "attempt": n,
+                   "provider": provider, "model": model})
+    let started = getMonoTime()
     let (candidate, transportErr) = attempt(priorErr)
     let (ok, err) =
       if transportErr.len > 0: (false, "transport: " & transportErr)
       else: validateCandidate(candidate)
-    logAttempt(logFile, provider, model, prompt, n, ok, err)
+    let ms = (getMonoTime() - started).inMilliseconds.int
+    logAttempt(logFile, provider, model, prompt, n, ok, err, ms)
+    events.emit(%*{"ev": "attemptResult", "attempt": n, "valid": ok,
+                   "ms": ms, "error": err})
     if ok:
       result.valid = true
       result.ir = candidate
+      events.emit(%*{"ev": "accepted", "attempts": n})
       return
     result.errorPaths.add err
     priorErr = err
+  events.emit(%*{"ev": "failed", "errors": %result.errorPaths})
   return
