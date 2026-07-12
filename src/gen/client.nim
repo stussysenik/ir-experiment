@@ -49,13 +49,21 @@ when not defined(js):
       "messages": messages}
     parseJson(client.postContent(apiUrl, $body))
 
-  proc generateApp*(apiKey, prompt, logFile: string, events: EventFn = nil): GenOutcome =
-    ## Full generate + one repair round-trip via Claude. Logs every attempt to `logFile`
-    ## and announces each one on `events`. (No truncation branch: a `max_tokens` stop yields
-    ## no `tool_use` block at all, which the loop already reports as "no IR object was
-    ## produced" and repairs without replaying anything.)
-    var messages = %*[ {"role": "user",
-      "content": "Build an app for this request:\n\n" & prompt} ]
+  proc generateApp*(apiKey, prompt, context, logFile: string,
+                    events: EventFn = nil): GenOutcome {.gcsafe.} =
+    ## Full generate + one repair round-trip via Claude. `context` is the parent version's IR
+    ## on a `morph` edit, "" on a `new` one (§M6.c). Logs every attempt to `logFile` and
+    ## announces each one on `events`. (No truncation branch: a `max_tokens` stop yields no
+    ## `tool_use` block at all, which the loop already reports as "no IR object was produced"
+    ## and repairs without replaying anything.)
+    var messages = newJArray()
+    if context.len > 0:
+      messages.add %*{"role": "user", "content":
+        "This app is currently running. Here is its IR document:\n\n" & context &
+        "\n\nReshape it to satisfy the next request. Keep the state keys that still apply, " &
+        "so the user's data survives the change."}
+    messages.add %*{"role": "user",
+                    "content": "Build an app for this request:\n\n" & prompt}
     var lastCandidate: JsonNode = nil
     var lastToolId = ""
     proc attempt(repairErr: string): AttemptResult =

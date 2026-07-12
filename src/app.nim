@@ -55,5 +55,6 @@ proc boot() =
   {.emit: "window.__mountIR = function(t){ `mountIRHook`(t); };".}
   {.emit: "window.__remountIR = function(t){ `remountIRHook`(t); };".}
   {.emit: "window.__ready = true;".}
+  notifyReady()
 
 boot()

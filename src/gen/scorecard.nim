@@ -32,7 +32,7 @@ proc main() =
        " attempts each)…\n"
   var passed = 0
   for i, p in prompts:
-    let o = prov.call(prov.key, p, logFile, nil)
+    let o = prov.call(prov.key, p, "", logFile, nil)
     let mark = if o.valid: "PASS" else: "FAIL"
     echo align($(i + 1), 2), ". [", mark, "] attempts=", o.attempts, "  ", p
     if not o.valid and o.errorPaths.len > 0:

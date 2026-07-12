@@ -11,7 +11,16 @@ import ./cerebras
 export core
 
 type
-  GenFn* = proc(apiKey, prompt, logFile: string, events: EventFn): GenOutcome {.nimcall.}
+  GenFn* = proc(apiKey, prompt, context, logFile: string,
+                events: EventFn): GenOutcome {.nimcall, gcsafe.}
+    ## `context`: the parent version's IR on a `morph`, "" on a `new` — the *produce* half of
+    ## an edit mode. `events`: the generation event stream (nil for a silent, headless run).
+    ##
+    ## `gcsafe` is load-bearing, not decoration: the shell runs this on a worker thread, so a
+    ## transport that reached for shared mutable state would be a data race. The type forbids
+    ## it — a provider may read its environment and its arguments, and nothing else. (The one
+    ## global a transport does touch is `httpclient`'s lazily-created default SSL context; the
+    ## shell primes it on the main thread before any worker exists — see `shell/main.nim`.)
 
   Provider* = object
     name*: string   ## "cerebras" | "anthropic" | "none"

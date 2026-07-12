@@ -304,6 +304,13 @@ proc onEvent(ev: JsonNode) =
     addRow("· " & ev{"msg"}.getStr, "dt-dim")
   else: discard
 
+proc checkoutHandler(id: string): proc() =
+  ## A factory, not an inline closure: closures made inside a `for` body share one environment,
+  ## so an inline handler would capture the loop variable by reference and every row in the
+  ## timeline would check out the *last* version. Calling a proc per row gives each its own.
+  result = proc() =
+    if not busy: intent(%*{"cmd": "checkout", "id": id})
+
 proc renderTimeline(t: JsonNode) =
   ## The forest in creation order; indent = depth. Clicking a node checks it out — and
   ## generating from a non-leaf head is exactly how you branch.
@@ -326,8 +333,7 @@ proc renderTimeline(t: JsonNode) =
     if isHead: setAttr(btn, "aria-current", "true")
     setText(btn, cstring((if isHead: "● " else: "○ ") & id & " · " & n{"mode"}.getStr &
                          " · " & n{"prompt"}.getStr))
-    btn.onClick(proc() =
-      if not busy: intent(%*{"cmd": "checkout", "id": id}))
+    btn.onClick(checkoutHandler(id))
     box.appendChild(btn)
 
 # --- boot ------------------------------------------------------------------
@@ -367,3 +373,9 @@ proc mountPanels*() =
   proc timelineHook(t: cstring) = renderTimeline(parseJson($t))
   {.emit: "window.__genEvent = function(e){ `eventHook`(typeof e === 'string' ? e : JSON.stringify(e)); };".}
   {.emit: "window.__timeline = function(t){ `timelineHook`(typeof t === 'string' ? t : JSON.stringify(t)); };".}
+
+proc notifyReady*() =
+  ## Announce that the hooks exist. The host cannot know this by itself — evaluating into a
+  ## page whose script has not run yet is a race — so the page is what says when it is ready,
+  ## and the shell restores the session's head version only after hearing it.
+  intent(%*{"cmd": "ready"})

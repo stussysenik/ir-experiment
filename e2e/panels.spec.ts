@@ -89,8 +89,15 @@ test.describe("timeline panel — version control", () => {
     expect(await pad(0)).toBeLessThan(await pad(1));
     expect(await pad(1)).toBe(await pad(2));
 
-    await nodes.nth(2).click();
-    expect(await intents(page)).toContainEqual({ cmd: "checkout", id: "v3" });
+    // Every row must check out ITS OWN version. Clicking only the last one would pass even if
+    // all three closures shared a captured loop variable — which is exactly the bug that
+    // shipped to the real shell, where every row checked out the last version in the list.
+    for (const id of ["v1", "v3", "v2"]) {
+      await page.locator(`#dt-timeline .dt-node[data-id="${id}"]`).click();
+      expect(await intents(page)).toContainEqual({ cmd: "checkout", id });
+    }
+    const checkouts = (await intents(page)).filter((i) => i.cmd === "checkout");
+    expect(checkouts.map((i) => i.id)).toEqual(["v1", "v3", "v2"]);
   });
 
   test("an empty session says so rather than rendering a phantom node", async ({ page }) => {
@@ -131,6 +138,9 @@ test.describe("prompt bar — intents out", () => {
     await load(page);
     await expect(page.locator("#dt-mode")).toHaveValue("morph"); // an app is running: the edit is a morph
 
+    // the page announces itself, so the host can restore a session without racing the load
+    expect(await intents(page)).toContainEqual({ cmd: "ready" });
+
     await page.locator("#dt-prompt").fill("give it a dark theme");
     await page.locator("#dt-generate").click();
     expect(await intents(page)).toContainEqual({ cmd: "generate", prompt: "give it a dark theme", mode: "morph" });
@@ -138,7 +148,8 @@ test.describe("prompt bar — intents out", () => {
 
     // an empty prompt is not an intent
     await page.locator("#dt-generate").click();
-    expect((await intents(page)).length).toBe(1);
+    const gens = (await intents(page)).filter((i) => i.cmd === "generate");
+    expect(gens.length).toBe(1);
   });
 
   test("Cancel is offered only while busy, and it sends one", async ({ page }) => {

@@ -15,18 +15,21 @@ const badDoc = staticRead("../fixtures/invalid/unknown-node-type.ir.json")
 proc ok(doc: string): AttemptResult = (parseJson(doc), "")
 proc transportFail(msg: string): AttemptResult = (nil.JsonNode, msg)
 
-var repairsSeen: seq[string]
+type Run = tuple[outcome: GenOutcome, repairs: seq[string]]
+  ## `repairs`: the repair error handed to each attempt — i.e. exactly what a transport would
+  ## have been told. Captured in a local, never a global: `AttemptFn` is `gcsafe` because the
+  ## shell runs this loop on a worker thread, and the compiler holds the tests to that too.
 
-proc runLoop(attempts: seq[AttemptResult], events: EventFn = nil): GenOutcome =
-  ## Drive the real loop over pre-canned attempt results, recording the repair error handed
-  ## back to each attempt so we can assert what the transport would have been told.
-  repairsSeen = @[]
+proc runLoop(attempts: seq[AttemptResult], events: EventFn = nil): Run =
+  ## Drive the real loop over pre-canned attempt results.
+  var repairs: seq[string]
   var i = 0
   proc attempt(repairErr: string): AttemptResult =
-    repairsSeen.add repairErr
+    repairs.add repairErr
     result = attempts[min(i, attempts.high)]
     inc i
-  runGenLoop("a test prompt", "", "fake", "fake-model", attempt, events)
+  let outcome = runGenLoop("a test prompt", "", "fake", "fake-model", attempt, events)
+  (outcome, repairs)
 
 proc recorder(evs: ref seq[JsonNode]): EventFn =
   proc(ev: JsonNode) = evs[].add ev
@@ -35,10 +38,10 @@ proc names(evs: seq[JsonNode]): seq[string] = evs.mapIt(it["ev"].getStr)
 
 suite "generation loop — validation & repair mechanism":
   test "accepts a valid document on the first attempt":
-    let o = runLoop(@[ok(mealShamer)])
+    let (o, repairs) = runLoop(@[ok(mealShamer)])
     check o.valid
     check o.attempts == 1
-    check repairsSeen == @[""] ## nothing to repair on the first call
+    check repairs == @[""] ## nothing to repair on the first call
 
   test "rejects an invalid document with a pathed error":
     let (valid, err) = validateCandidate(parseJson(badDoc))
@@ -47,20 +50,20 @@ suite "generation loop — validation & repair mechanism":
     check "carousel" in err
 
   test "repairs: invalid first, valid on the second attempt":
-    let o = runLoop(@[ok(badDoc), ok(mealShamer)])
+    let (o, repairs) = runLoop(@[ok(badDoc), ok(mealShamer)])
     check o.valid
     check o.attempts == 2
     check o.errorPaths.len == 1
     check "carousel" in o.errorPaths[0]
-    check "carousel" in repairsSeen[1] ## the pathed error reached the repair turn
+    check "carousel" in repairs[1] ## the pathed error reached the repair turn
 
   test "gives up after all attempts fail":
-    let o = runLoop(@[ok(badDoc), ok(badDoc)])
+    let (o, _) = runLoop(@[ok(badDoc), ok(badDoc)])
     check not o.valid
     check o.attempts == 2
 
   test "a transport failure is reported as an attempt error, not a crash":
-    let o = runLoop(@[transportFail("connection reset"), ok(mealShamer)])
+    let (o, _) = runLoop(@[transportFail("connection reset"), ok(mealShamer)])
     check o.valid
     check o.errorPaths[0] == "transport: connection reset"
 
@@ -73,7 +76,7 @@ suite "generation loop — validation & repair mechanism":
 suite "generation event stream (§M6.b)":
   test "accept-on-first emits start → result → accepted":
     let evs = new(seq[JsonNode])
-    let o = runLoop(@[ok(mealShamer)], recorder(evs))
+    let (o, _) = runLoop(@[ok(mealShamer)], recorder(evs))
     check o.valid
     check evs[].names == @["attemptStart", "attemptResult", "accepted"]
     check evs[][0]["attempt"].getInt == 1
@@ -100,7 +103,7 @@ suite "generation event stream (§M6.b)":
     check "accepted" notin evs[].names
 
   test "a nil sink is silent, not fatal":
-    check runLoop(@[ok(mealShamer)], nil).valid
+    check runLoop(@[ok(mealShamer)], nil).outcome.valid
 
 suite "repair strategy — truncation is unfinished, not wrong (§M6.b)":
   const truncated = """{"irVersion":"0.1","meta":{"name":"Big","id":"big"},"state":{"items":["""

@@ -57,7 +57,12 @@ when not defined(js):
       "messages": messages,
       "response_format": {"type": "json_object"},
       "temperature": 0.2,
-      "max_tokens": 16384}   ## 8192 truncated larger apps mid-JSON (~22k chars of IR)
+      "max_tokens": 32768}
+      ## Observed, in order: 8192 truncated larger apps mid-JSON; 16384 still truncated a
+      ## *morph* (§M6.c), which re-emits an already-grown document — and on a reasoning model
+      ## the cap covers reasoning tokens as well as the JSON, so the effective room for output
+      ## is well under the number. A truncation on the final attempt is simply a failure, so
+      ## the ceiling has to be generous enough that repair, not luck, is what saves the run.
     var rateRetries = 0
     while true:
       let r = client.request(cerebrasUrl, HttpPost, body)
@@ -80,13 +85,21 @@ when not defined(js):
       let choice = parsed["choices"][0]
       return (choice{"message"}{"content"}.getStr, choice{"finish_reason"}.getStr)
 
-  proc generateApp*(apiKey, prompt, logFile: string, events: EventFn = nil): GenOutcome =
-    ## Full generate + one repair round-trip via Cerebras. Logs every attempt to `logFile`
-    ## and announces each one on `events`.
+  proc generateApp*(apiKey, prompt, context, logFile: string,
+                    events: EventFn = nil): GenOutcome {.gcsafe.} =
+    ## Full generate + one repair round-trip via Cerebras. `context` is the *produce* half of
+    ## an edit mode (§M6.c): empty for a `new` app, the parent version's IR for a `morph`, so
+    ## the model reshapes what is running instead of reinventing it. It stays out of `prompt`
+    ## on purpose — the log records what the user asked for, not a 50 KB document.
     let model = modelName()
-    var messages = %*[
-      {"role": "system", "content": systemPrompt},
-      {"role": "user", "content": "Build an app for this request:\n\n" & prompt}]
+    var messages = %*[{"role": "system", "content": systemPrompt}]
+    if context.len > 0:
+      messages.add %*{"role": "user", "content":
+        "This app is currently running. Here is its IR document:\n\n" & context &
+        "\n\nReshape it to satisfy the next request. Keep the state keys that still apply, " &
+        "so the user's data survives the change."}
+    messages.add %*{"role": "user",
+                    "content": "Build an app for this request:\n\n" & prompt}
     var lastContent = ""
     proc attempt(repairErr: string): AttemptResult =
       for m in repairTurns(repairErr, lastContent): messages.add m

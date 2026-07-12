@@ -116,7 +116,10 @@ proc parseAction(n: JsonNode, path: string): Action =
 
 # --- nodes -----------------------------------------------------------------
 
-proc parseNode(n: JsonNode, path: string): Node
+proc parseNode(n: JsonNode, path: string): Node {.gcsafe.}
+  ## Forward-declared for the mutual recursion with `parseChildren`. The pragma is explicit
+  ## because Nim cannot infer effects through a forward declaration: without it the whole
+  ## parser is assumed GC-unsafe, and the shell's worker thread (§M6.a) may not validate.
 
 proc parseChildren(n: JsonNode, path: string): seq[Node] =
   let arr = expectArray(n, path)
@@ -137,7 +140,7 @@ proc parseVariant(n: JsonNode, path: string): TextVariant =
     if $v == s and s.len > 0: return v
   fail(path, "unknown text variant '" & s & "'")
 
-proc parseNode(n: JsonNode, path: string): Node =
+proc parseNode(n: JsonNode, path: string): Node {.gcsafe.} =
   discard expectObject(n, path)
   let typeStr = expectString(reqField(n, "type", path), path & ".type")
   var kind: NodeKind

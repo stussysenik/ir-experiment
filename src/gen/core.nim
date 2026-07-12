@@ -90,12 +90,12 @@ type
     ## One model round-trip: the parsed candidate (or nil), plus a non-empty transport
     ## error string if the call/parse itself failed (as opposed to schema validation).
 
-  AttemptFn* = proc(repairErr: string): AttemptResult {.closure.}
+  AttemptFn* = proc(repairErr: string): AttemptResult {.closure, gcsafe.}
     ## Runs one attempt. `repairErr` is "" on the first call; on later calls it carries the
     ## prior attempt's pathed validation error so the provider can append a repair turn to
     ## its own (provider-specific) message history before calling the model again.
 
-  EventFn* = proc(ev: JsonNode) {.closure.}
+  EventFn* = proc(ev: JsonNode) {.closure, gcsafe.}
     ## Sink for the generation event stream (§M6.b): one vocabulary feeding the status line,
     ## the activity panel, and the log. Nil-safe — pass nothing and generation is silent.
     ## `attemptStart` / `attemptResult` / `accepted` / `failed` come from the loop below;
@@ -131,7 +131,7 @@ proc logAttempt*(logFile, provider, model, prompt: string, attempt: int,
   f.writeLine($rec)
 
 proc runGenLoop*(prompt, logFile, provider, model: string, attempt: AttemptFn,
-                 events: EventFn = nil): GenOutcome =
+                 events: EventFn = nil): GenOutcome {.gcsafe.} =
   ## The provider-agnostic ≤2-attempt generate + repair loop. Unchanged across providers:
   ## only `attempt` (how one round-trip calls a model) is swapped. Every decision it makes
   ## is announced on `events`, so the log, the status line and the activity panel are three
