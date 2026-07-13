@@ -10,6 +10,7 @@ when not defined(js):
 
 import std/[json, tables]
 import ../ir/types
+import ../ir/intents
 import ../ir/state
 import ../ir/actions
 
@@ -78,6 +79,13 @@ proc effects(r: Renderer): Effects =
     navigate: proc(screen: string) =
       if r.ir.screenById(screen) >= 0: r.current = screen,
     alert: proc(message: string) = jsAlert(cstring(message)))
+
+proc dispatchIntent*(r: Renderer, id: string, args: JsonNode) =
+  ## §M7.b — an external caller (a shortcut, a widget, an automation, the console) enters
+  ## through the same door a button tap does: the same store, the same interpreter, the same
+  ## single commit. The renderer is subscribed to that commit, so the screen updates without
+  ## the renderer knowing an intent happened at all — which is the whole claim, in one line.
+  runIntent(r.ir, r.store, id, args, r.effects())
 
 proc renderChildren(r: Renderer, parent: El, kids: seq[Node], scope: Scope) =
   for c in kids:

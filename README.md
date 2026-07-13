@@ -89,3 +89,50 @@ the parent's IR so the model reshapes rather than reinvents) and *mount* (`new` 
 store; `morph` carries overlapping state forward). That pair is the extension point: a future
 `theme` or `patch` mode registers the two functions and appears in the graph, the storage and
 the timeline with no change to any of them.
+
+## The app has a capability surface, and it compiles (M7)
+
+```sh
+scripts/verify.sh m7      # everything above, plus the intent contract on both backends,
+                          # the __runIntent e2e, golden Swift, and swiftc -typecheck
+```
+
+Until M7, every action in the IR lived inline in a `button.onTap` — anonymous, reachable only
+by tapping a pixel. Siri, a widget, a hardware button, a background job had nothing to call.
+So the IR gained **`intents`** (SPEC §3.7): named entry points with typed parameters, which
+arrive in scope as `$params.<name>` and ride the binding machinery that was already there.
+
+```json
+"markCooked": {
+  "title": "Mark a meal cooked",
+  "params": { "mealIndex": { "type": "int" } },
+  "run": [ { "do": "set", "path": "meals[$params.mealIndex].cooked", "value": true } ]
+}
+```
+
+**The demo, from the console of a running app** — no UI interaction at all:
+
+```js
+__runIntent("markCooked", { mealIndex: 2 })   // "" on success, a pathed error otherwise
+```
+
+Wednesday's gold star appears, the shame message clears, and the grocery list — a *derived*
+collection — drops that meal's eggs. An external caller mutated the one store the UI renders
+from, and the renderer never learned that intents exist. That is `e2e/intents.spec.ts`, an
+automated check, not a slide.
+
+The same document compiles to native App Intents:
+
+```sh
+build/emit fixtures/meal-shamer.ir.json build/intents   # → MealShamerIntents.swift + IRRuntimeSupport.swift
+```
+
+`src/gen/intents.nim` is a pure function of the document (no I/O, no clock, no randomness), so
+its output is compared byte-for-byte against `fixtures/golden/intents/` on **both** backends —
+and on a Mac, `swiftc -typecheck` compiles it against Apple's real `AppIntents` framework. The
+`@Parameter` types come from the IR's *declared* contract; nothing is inferred from a sample
+value. Types are the one thing a runtime like this must never guess.
+
+**What is not claimed:** Siri does not yet invoke these in a shipping app. `IRRuntime.dispatch`
+has a frozen signature and an empty body — M9 (the shared persistent store) is what binds it to
+a live app. M7 proves the compiler, and the typechecker is what makes that proof binary.

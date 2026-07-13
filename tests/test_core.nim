@@ -7,6 +7,7 @@ import ir/types
 import ir/parse
 import ir/state
 import ir/actions
+import ir/intents
 
 const mealShamer = staticRead("../fixtures/meal-shamer.ir.json")
 
@@ -24,6 +25,11 @@ const invalidFixtures = [
   ("dangling-entry", staticRead("../fixtures/invalid/dangling-entry.ir.json"), "missing-screen"),
   ("derived-from-nonarray", staticRead("../fixtures/invalid/derived-from-nonarray.ir.json"), "array"),
   ("input-bind-derived", staticRead("../fixtures/invalid/input-bind-derived.ir.json"), "derived"),
+  ("bad-param-type", staticRead("../fixtures/invalid/bad-param-type.ir.json"), "decimal"),
+  ("undeclared-param", staticRead("../fixtures/invalid/undeclared-param.ir.json"), "ghostParam"),
+  ("params-outside-intent", staticRead("../fixtures/invalid/params-outside-intent.ir.json"), "$params"),
+  ("bad-intent-id", staticRead("../fixtures/invalid/bad-intent-id.ir.json"), "Mark_Cooked"),
+  ("write-to-params", staticRead("../fixtures/invalid/write-to-params.ir.json"), "$params"),
 ]
 
 const expectedGroceries = """
@@ -150,6 +156,71 @@ suite "state — M5 state-preserving morph":
     check newIr.state["meals"][0]["cooked"].getBool == true # overlap carried forward
     check not newIr.state.hasKey("ghostOnly")               # old-only dropped
     check newIr.state.hasKey("today")                       # new-only initialized from new IR
+
+suite "intents — the capability surface (§3.7)":
+  test "the reference app declares addressable, typed entry points":
+    let ir = parseIRString(mealShamer)
+    check ir.intents.len == 3
+    check "markCooked" in ir.intents
+    let mc = ir.intents["markCooked"]
+    check mc.title == "Mark a meal cooked"
+    check mc.params.len == 1
+    check mc.params[0].name == "mealIndex"
+    check mc.params[0].ptype == ptInt
+    check ir.intents["openGroceryList"].params.len == 0 # a capability needs no arguments
+
+  test "an external caller cooks a meal — no button, same store":
+    let ir = parseIRString(mealShamer)
+    let store = newStore(ir)
+    check store.state["meals"][2]["cooked"].getBool == false
+    check store.getPath("groceries").len == 5           # Wed's ingredients are still on the list
+    runIntent(ir, store, "markCooked", %*{"mealIndex": 2}, noEffects())
+    check store.state["meals"][2]["cooked"].getBool == true
+    # The derived collection recomputed off the same commit the UI renders from.
+    var eggs = false
+    for group in store.getPath("groceries"):
+      for it in group["items"]:
+        if it["name"].getStr == "Eggs": eggs = true
+    check not eggs                                       # m2 dropped out of the grocery list
+
+  test "a string param reaches the store through $bind":
+    let ir = parseIRString(mealShamer)
+    let store = newStore(ir)
+    runIntent(ir, store, "noteOnMeal",
+      %*{"mealIndex": 0, "note": "extra butter"}, noEffects())
+    check store.state["meals"][0]["note"].getStr == "extra butter"
+
+  test "a param-less intent fires its effect":
+    let ir = parseIRString(mealShamer)
+    let store = newStore(ir)
+    var gotScreen = ""
+    let fx = Effects(navigate: proc(s: string) = gotScreen = s,
+                     alert: proc(m: string) = discard)
+    runIntent(ir, store, "openGroceryList", newJObject(), fx)
+    check gotScreen == "grocery"
+
+  test "bad calls are rejected with pathed errors and never touch the store":
+    let ir = parseIRString(mealShamer)
+    let store = newStore(ir)
+    let before = $store.state
+    # (call, expected token in the message)
+    let bad = @[
+      (%*{"mealIndex": 0}, "ghostIntent"),          # unknown id (see below)
+      (newJObject(), "missing"),                    # missing declared param
+      (%*{"mealIndex": 0, "extra": 1}, "extra"),    # undeclared argument
+      (%*{"mealIndex": "0"}, "int"),                # a stringly int is not an int
+    ]
+    for i, (args, token) in bad:
+      let id = if i == 0: "ghostIntent" else: "markCooked"
+      var raised = false
+      try:
+        runIntent(ir, store, id, args, noEffects())
+      except IntentError as e:
+        raised = true
+        check e.msg.startsWith("at $.intents")
+        check token in e.msg
+      check raised
+    check $store.state == before
 
 suite "conditions — shame logic":
   test "past + uncooked is a missed meal; future is not":

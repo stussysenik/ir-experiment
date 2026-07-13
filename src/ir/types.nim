@@ -128,6 +128,26 @@ type
     voice*: Table[string, string]
     node*: JsonNode ## the original theme object, used to emit CSS custom properties
 
+  ParamType* = enum
+    ptString = "string"
+    ptInt = "int"
+    ptBool = "bool"
+
+  IntentParam* = object
+    ## One declared argument of an intent. The type is *declared*, never inferred from a
+    ## sample value: it is the contract both the runtime's arg-check and the Swift emitter's
+    ## `@Parameter` read, and inference would put a guess where a contract belongs.
+    name*: string
+    ptype*: ParamType
+
+  Intent* = object
+    ## A named, addressable entry point into the app: the unit of capability an external
+    ## system (Siri, a widget, an automation) can call. `params` keeps declaration order,
+    ## so emitted code is a deterministic function of the document.
+    title*: string
+    params*: seq[IntentParam]
+    run*: seq[Action]
+
   IR* = object
     irVersion*: string
     metaName*: string
@@ -135,6 +155,7 @@ type
     theme*: Theme
     state*: JsonNode ## seed for the mutable store
     derived*: OrderedTable[string, Derived]
+    intents*: OrderedTable[string, Intent]
     screens*: seq[Screen]
     entry*: string
 

@@ -73,6 +73,17 @@ m6() {
   ok "M6 checks pass"
 }
 
+# ---------------------------------------------------------------------------
+m7() {
+  step "M7.b  intent dispatch e2e (__runIntent drives the rendered app — no button tapped)"
+  npx playwright test e2e/intents.spec.ts
+  ok "intents e2e pass"
+
+  step "M7  capability surface: contract, dispatch, and the Swift compiler"
+  bash scripts/m7.sh
+  ok "M7 checks pass"
+}
+
 MILESTONE="${1:-}"
 case "$MILESTONE" in
   m1) m1 ;;
@@ -81,7 +92,8 @@ case "$MILESTONE" in
   m4) m1; m2; m3; m4 ;;
   m5) m1; m2; m3; m4; m5 ;;
   m6) m1; m2; m3; m4; m5; m6 ;;
-  *) echo "usage: scripts/verify.sh m1|m2|m3|m4|m5|m6" >&2; exit 2 ;;
+  m7) m1; m2; m3; m4; m5; m6; m7 ;;
+  *) echo "usage: scripts/verify.sh m1|m2|m3|m4|m5|m6|m7" >&2; exit 2 ;;
 esac
 
 printf '\n\033[1;32m=== %s GREEN ===\033[0m\n' "$MILESTONE"

@@ -10,13 +10,17 @@ import ./paths
 
 type
   Scope* = ref object
-    ## Lexical scope inside a `list` template. `item` is the current element (`$item`);
-    ## `itemPath` is that element's concrete, writable store path ("" when the list
+    ## Lexical scope for a binding. Inside a `list` template: `item` is the current element
+    ## (`$item`); `itemPath` is that element's concrete, writable store path ("" when the list
     ## iterates a derived/computed source, making the item read-only); `index` is `$index`.
+    ## Inside an intent's `run` (§3.7): `params` holds the call's arguments (`$params.x`),
+    ## already type-checked against the intent's declared contract. Both are read-only
+    ## scope roots resolved by the one path machinery — no second binding primitive.
     hasItem*: bool
     item*: JsonNode
     itemPath*: string
     index*: int
+    params*: JsonNode ## nil outside an intent
 
   Store* = ref object
     state*: JsonNode
@@ -117,7 +121,11 @@ proc getPath*(store: Store, p: ParsedPath, scope: Scope): JsonNode =
       raiseState("$index takes no further path")
     return %scope.index
   var base: JsonNode
-  if p.root == "$item":
+  if p.root == "$params":
+    if scope == nil or scope.params == nil:
+      raiseState("$params used outside an intent")
+    base = scope.params
+  elif p.root == "$item":
     if scope == nil or not scope.hasItem:
       raiseState("$item used outside a list scope")
     base = scope.item
@@ -154,6 +162,8 @@ proc writeTarget(store: Store, path: string, scope: Scope): seq[CSeg] =
   let p = parsePath(path)
   if p.root == "$index":
     raiseState("cannot write to $index")
+  if p.root == "$params":
+    raiseState("cannot write to $params (intent arguments are read-only)")
   if p.root == "$item":
     if scope == nil or not scope.hasItem:
       raiseState("$item used outside a list scope")

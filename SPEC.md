@@ -32,22 +32,25 @@ Reference app for all fixtures and demos: **"Mamma's Meal Shamer"** — a Wes An
     meal-shamer.ir.json       # hand-written reference app (M1/M2)
     themes/mime.theme.json    # alternate theme object (M3)
     invalid/*.ir.json         # ≥ 8 invalid docs, one violation each, named by violation
+    golden/intents/*.swift    # the emitted App Intents, compared byte-for-byte (M7)
   src/
     ir/types.nim              # IR object variants (tagged unions), no I/O
     ir/parse.nim              # strict JSON → IR; rich errors (path + reason)
     ir/state.nim              # store, path get/set, derived-collection engine, subscriptions
     ir/actions.nim            # action interpreter
+    ir/intents.nim            # intent dispatch: the capability surface's runtime (M7)
     renderer/dom.nim          # JS-only DOM backend
     app.nim                   # `nim js` entry: fetch IR, mount, run
     shell/main.nim            # native webview shell (M4)
     gen/client.nim            # Claude API structured-output client + repair loop (M4)
+    gen/intents.nim           # pure IR → Swift App Intents compiler (M7); gen/emit.nim is its CLI
   web/index.html              # loads app.js; contains #root and nothing else of note
   tests/                      # unittest suites; core tests must pass on BOTH c and js backends
   e2e/                        # Playwright specs
   scripts/verify.sh           # runs every acceptance check below; exit 0 = milestone green
 ```
 
-`scripts/verify.sh` takes a milestone arg (`m1`..`m4`) and runs that milestone's checks plus all earlier ones. It is the only definition of done.
+`scripts/verify.sh` takes a milestone arg (`m1`..`m7`) and runs that milestone's checks plus all earlier ones. It is the only definition of done.
 
 ---
 
@@ -62,6 +65,7 @@ Top level:
   "theme": { },
   "state": { },
   "derived": { },
+  "intents": { },
   "screens": [ { "id": "week", "root": { } } ],
   "entry": "week"
 }
@@ -141,6 +145,29 @@ The renderer maps `palette`/`typography`/`shape`/`motion` onto CSS custom proper
 
 ### 3.6 Canonical schema
 `schema/ir.schema.json` (JSON Schema draft 2020-12) is the canonical machine-readable contract — it drives LLM structured output in M4 and documents the IR. The Nim parser in `ir/parse.nim` must enforce the same rules (strict: unknown fields, unknown node types, unknown ops, dangling `navigate` targets, dangling `$bind`/`source` roots, writes to derived paths are all errors with JSON-path-qualified messages). A test iterates every fixture: valid fixtures parse; every `fixtures/invalid/*` fails with an error message containing the offending path.
+
+
+### 3.7 Intents — the capability surface (added M7)
+
+Optional top-level `intents`: a map from id to a **named, addressable entry point**. An action list inside `button.onTap` is anonymous — it can only be reached by tapping a pixel, so an app made of nothing but taps has no surface for Siri, a widget, a hardware button, or a background automation to call. An intent is that same action list, given a name and a typed argument contract:
+
+```json
+"intents": {
+  "markCooked": {
+    "title": "Mark a meal cooked",
+    "params": { "mealIndex": { "type": "int" } },
+    "run": [ { "do": "set", "path": "meals[$params.mealIndex].cooked", "value": true } ]
+  }
+}
+```
+
+- **`title`** is plain text (no bindings): it names the capability *to the OS*, which has no store to bind against. **`params`** is a closed set — `string | int | bool` — chosen because it maps 1:1 onto both the IR's scalar bindings and App Intents' `@Parameter` types. **`run`** is an ordinary `Action[]` (§3.4), validated by the ordinary rules.
+- **Arguments enter scope as `$params.<name>`**, resolved by the *existing* scope machinery that already serves `$item`/`$index` — in value position (`{"$bind": "$params.note"}`) and as a dynamic index (`meals[$params.mealIndex]`, §3.1). No new binding primitive, no expression language: one new scope root. The `$params.` prefix is what keeps a param unambiguous against a state key of the same name.
+- **`$params` is read-only** and exists **only** inside an intent's `run`; using it in a screen, or writing to it, is a parse error.
+- **Ids and param names must match `^[a-z][a-zA-Z0-9]*$`** — enforced by the parser, so the native emitter (§M7) never mangles an identifier and has no failure modes of its own. Violations, an unknown param type, and an undeclared `$params.x` are all JSON-path-qualified parse errors.
+- Additive **v0.1 extension**, like §3.1's dynamic index: a document with no `intents` has an empty capability surface and stays valid. No `irVersion` bump.
+
+**Invariant: an intent is not a UI feature.** `runIntent(ir, store, id, args, fx)` type-checks the call against the declared contract, then runs the action list through the same interpreter and the same single commit a tap uses. The renderer is subscribed to that commit, so an external caller moves the rendered app without the renderer knowing intents exist.
 
 ---
 
@@ -232,6 +259,31 @@ Work strictly in order. Each milestone ends with `scripts/verify.sh mN` exiting 
 - *Cerebras `max_tokens` 16384 → 32768.* A morph re-emits an already-grown document, and on a reasoning model the cap covers reasoning tokens as well as JSON; a truncation on the final attempt is simply a failure, so the ceiling must be generous enough that *repair*, not luck, saves a run.
 - *`scripts/m6.sh` cannot assert the headline claim.* That the window stays alive mid-generation needs a display, a real webview and synthetic input; it is verified by hand (README) and the script says so rather than implying a green exit proves it.
 - **Non-goal, deferred to M7:** an IR structural **diff** between versions. The timeline plus the inspector give version-to-version checking by eye; diff semantics (what changed structurally, not textually) deserve their own small spec.
+
+### M7 — The system intent compiler: a capability surface in the IR, compiled to native
+
+**Why:** the sentence that separates this runtime from a pixel generator is *"the IR describes system capabilities, not rendered output"* — and until now that sentence was structurally unprovable. Every action in the IR lived inline in a `button.onTap`: anonymous, unaddressable, reachable only by tapping. Siri, a widget, a hardware button, a background job had **literally nothing to call**. M7 gives the IR a capability surface (§3.7) and compiles it to real native code.
+
+#### 7.a/b The contract, and the runtime that executes it (`ir/intents.nim`)
+- §3.7 adds `intents` to the contract — schema, `ir/types.nim`, `ir/parse.nim`, and five new `fixtures/invalid/*` in lockstep. Params ride the existing `$bind` / dynamic-index machinery as a new scope root, `$params.<name>`; there is no new binding primitive and no expression language.
+- `runIntent(ir, store, id, args, fx)` validates the call against the **declared** contract (unknown id, missing arg, extra arg, or type mismatch → a pathed `IntentError`, raised *before* any mutation, so a refused call leaves no trace), binds `$params`, and delegates to the same `runActions` a tap uses. Effects stay injected, so it is core, not renderer: it compiles and is tested on **both** backends.
+- The JS build exposes `window.__runIntent(id, args)` (returns `""` or the pathed error). `e2e/intents.spec.ts` is the milestone's money shot and it is a real automated check: an external caller marks Wednesday's meal cooked → the gold star renders, the shame message clears, and the derived grocery list drops that meal's eggs — **with no button tapped anywhere in the file**. The renderer never learns that intents exist; it is subscribed to the one commit both paths share.
+- **Validation caught a pre-existing hole.** Dynamic-index expressions (`meals[selectedMeal]`) were never validated — only the path *root* was. `$params` forced the fix, since `meals[$params.ghost]` must be a parse error, so the parser now validates a dynamic index as the binding path it is. Dangling roots inside brackets are now caught in *every* document, not just intents.
+
+#### 7.c The emitter (`src/gen/intents.nim`, pure; `src/gen/emit.nim`, the only I/O)
+- `generateSwift(ir): seq[(filename, contents)]` — no I/O, no clock, no randomness, therefore byte-identical output for identical input, on either backend. It emits one `AppIntent` struct per intent (typed `@Parameter`s, `perform()` → `IRRuntime.dispatch`), one `AppShortcutsProvider`, and a static `IRRuntimeSupport.swift` bridge so the set typechecks standalone. `fixtures/golden/intents/` is compared by **byte equality**, never by a "looks like Swift" regex.
+- **The emitter is a formatter, not a validator.** It never mangles an identifier (the parser already rejected unsafe ones, §3.7) and never infers a type from a sample value — `@Parameter` types come from the declared contract. Type inference from example JSON is exactly the statistical-where-it-should-be-deterministic move this runtime exists to refuse.
+
+#### 7.d The gate
+`scripts/verify.sh m7` (runs m1–m6 first): contract + dispatch on both backends, `e2e/intents.spec.ts`, golden-file equality, and `swiftc -typecheck -parse-as-library -target <arch>-apple-macos13.0` of the emitted files **against Apple's real AppIntents framework**. Without a Swift toolchain (or an SDK older than macOS 13) the step prints a clear skip and exits 0 — the same graceful-skip pattern as the no-API-key scorecard — and says plainly that on that host the Swift is only asserted, not proven.
+
+**What M7 does *not* claim:** that Siri invokes these intents in a shipping app. `IRRuntime.dispatch` has a **frozen signature and an empty implementation** — it returns false until a host installs a dispatcher. Binding it to a live, shared, persistent store is M9. M7 proves the *compiler*, and the typechecker is what makes that proof binary.
+
+**Divergences from the M7 proposal, and why:**
+- *No Expo/CNG wrapper, no Android emitter, no end-to-end Siri* — all three were cut in the proposal and stayed cut: the first contradicts the standing "no JS framework" non-goal, the second is a mechanical second emitter behind the same pure interface, the third needs M9's shared store. Bundling any of them would have made the milestone unverifiable in one gate.
+- *M6 deferred the IR structural **diff** "to M7".* It is not here. M7 took the capability surface instead, because the diff is a devtools refinement while the unaddressable-action problem was load-bearing for the product claim. Diff + morph animation is re-sequenced to M10 (after M8 Figma→IR and M9 shared store), and this line exists so the deferral is recorded rather than quietly dropped.
+- *Golden Swift carries a fixed `systemImageName: "sparkles"`.* The IR has no icon vocabulary and inventing one to satisfy an emitter would be the fixture bending the runtime. A per-intent symbol belongs in the contract, or nowhere; for now every shortcut gets the same glyph.
+- *The native shell now builds on macOS too* (Cocoa/WebKit alongside Linux GTK). Not an M7 goal, but M7's Swift gate is only real on a host with an Apple toolchain, and on that host `verify.sh` m4–m6 could not previously build at all. Committed separately.
 
 ---
 

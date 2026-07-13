@@ -23,6 +23,12 @@
       "type": "object",
       "additionalProperties": { "$ref": "#/$defs/derived" }
     },
+    "intents": {
+      "type": "object",
+      "description": "The app's capability surface: named, typed entry points any external system (Siri, a widget, an automation) can call. Ids are Swift-safe by validation, not by codegen mangling.",
+      "propertyNames": { "pattern": "^[a-z][a-zA-Z0-9]*$" },
+      "additionalProperties": { "$ref": "#/$defs/intent" }
+    },
     "screens": {
       "type": "array",
       "minItems": 1,
@@ -32,6 +38,29 @@
   },
   "$defs": {
     "op": { "enum": ["eq", "neq", "gt", "lt", "truthy", "falsy"] },
+
+    "intent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "run"],
+      "properties": {
+        "title": { "type": "string" },
+        "params": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-zA-Z0-9]*$" },
+          "additionalProperties": { "$ref": "#/$defs/param" }
+        },
+        "run": { "type": "array", "items": { "$ref": "#/$defs/action" } }
+      }
+    },
+    "param": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["string", "int", "bool"] }
+      }
+    },
 
     "binding": {
       "type": "object",

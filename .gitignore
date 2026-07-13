@@ -7,6 +7,7 @@ gen/history/
 tests/test_core
 tests/test_genloop
 tests/test_graph
+tests/test_intents
 .env.local
 .env.*.local
 dist/

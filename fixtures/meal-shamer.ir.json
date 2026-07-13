@@ -78,6 +78,29 @@
     }
   },
 
+  "intents": {
+    "markCooked": {
+      "title": "Mark a meal cooked",
+      "params": { "mealIndex": { "type": "int" } },
+      "run": [
+        { "do": "set", "path": "meals[$params.mealIndex].cooked", "value": true }
+      ]
+    },
+    "noteOnMeal": {
+      "title": "Leave a note on a meal",
+      "params": { "mealIndex": { "type": "int" }, "note": { "type": "string" } },
+      "run": [
+        { "do": "set", "path": "meals[$params.mealIndex].note", "value": { "$bind": "$params.note" } }
+      ]
+    },
+    "openGroceryList": {
+      "title": "Open the grocery list",
+      "run": [
+        { "do": "navigate", "screen": "grocery" }
+      ]
+    }
+  },
+
   "screens": [
     {
       "id": "week",

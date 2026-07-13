@@ -66,7 +66,25 @@ const cases = {
   // derived query reads from a state path that is not an array
   "derived-from-nonarray": (d) => { d.derived.broken = { from: "items[0].id" }; },
   // input two-way bind targets a derived path (not writable)
-  "input-bind-derived": (d) => { d.screens[0].root.children.push({ type: "input", bind: "open[0].done" }); }
+  "input-bind-derived": (d) => { d.screens[0].root.children.push({ type: "input", bind: "open[0].done" }); },
+  // intent param declares a type outside the closed set
+  "bad-param-type": (d) => {
+    d.intents = { markDone: { title: "Mark done", params: { at: { type: "decimal" } }, run: [{ do: "set", path: "items[$params.at].done", value: true }] } };
+  },
+  // intent run references a param it never declared
+  "undeclared-param": (d) => {
+    d.intents = { markDone: { title: "Mark done", params: { at: { type: "int" } }, run: [{ do: "set", path: "items[$params.ghostParam].done", value: true }] } };
+  },
+  // $params referenced outside any intent — a screen has no call to draw arguments from
+  "params-outside-intent": (d) => { d.screens[0].root.children[0].value = { "$bind": "$params.at" }; },
+  // intent id is not a Swift-safe identifier (the emitter never mangles; the parser rejects)
+  "bad-intent-id": (d) => {
+    d.intents = { Mark_Cooked: { title: "Mark done", run: [{ do: "set", path: "items[0].done", value: true }] } };
+  },
+  // an intent's arguments are read-only: nothing may write back into $params
+  "write-to-params": (d) => {
+    d.intents = { markDone: { title: "Mark done", params: { at: { type: "int" } }, run: [{ do: "set", path: "$params.at", value: 1 }] } };
+  }
 };
 
 let n = 0;

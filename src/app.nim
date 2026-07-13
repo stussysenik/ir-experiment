@@ -47,6 +47,18 @@ proc remountIRHook(t: cstring) =
   except CatchableError as e:
     setRootError("Invalid IR: " & e.msg)
 
+proc runIntentHook(id: cstring, argsJson: cstring): cstring =
+  ## §M7.b — the capability surface, addressable from outside the app. Whatever calls this
+  ## (a shortcut, a widget, a background job, the console) is not touching the UI: it names
+  ## an intent and hands over arguments, and the store the UI renders from moves. Returns ""
+  ## on success, or the runtime's pathed error — a bad call is reported, never half-applied.
+  try:
+    if renderer == nil: return cstring("no app is mounted")
+    dispatchIntent(renderer, $id, parseJson($argsJson))
+    cstring("")
+  except CatchableError as e:
+    cstring(e.msg)
+
 proc boot() =
   mountPanels()
   let ir = parseIRString(irJson)
@@ -54,6 +66,10 @@ proc boot() =
   {.emit: "window.__setTheme = function(t){ `setThemeHook`(t); };".}
   {.emit: "window.__mountIR = function(t){ `mountIRHook`(t); };".}
   {.emit: "window.__remountIR = function(t){ `remountIRHook`(t); };".}
+  {.emit: """window.__runIntent = function(id, args){
+    var json = (typeof args === 'string') ? args : JSON.stringify(args === undefined ? {} : args);
+    return `runIntentHook`(id, json);
+  };""".}
   {.emit: "window.__ready = true;".}
   notifyReady()
 

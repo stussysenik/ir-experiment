@@ -114,6 +114,40 @@ proc parseAction(n: JsonNode, path: string): Action =
     result = Action(kind: akAlert,
       message: parseBindable(reqField(n, "message", path), path & ".message"))
 
+# --- intents (§3.7) --------------------------------------------------------
+
+proc isIdent(s: string): bool =
+  ## `^[a-z][a-zA-Z0-9]*$`. Intent ids and param names are held to this at parse time so the
+  ## Swift emitter can stay a pure formatter: no identifier mangling, no failure modes.
+  if s.len == 0 or s[0] notin {'a' .. 'z'}: return false
+  for c in s:
+    if c notin {'a' .. 'z', 'A' .. 'Z', '0' .. '9'}: return false
+  true
+
+proc parseParamType(n: JsonNode, path: string): ParamType =
+  let s = expectString(n, path)
+  for pt in ParamType:
+    if $pt == s: return pt
+  fail(path, "unknown param type '" & s & "' (expected 'string', 'int' or 'bool')")
+
+proc parseIntent(n: JsonNode, path: string): Intent =
+  discard expectObject(n, path)
+  checkKeys(n, path, ["title", "params", "run"])
+  result.title = expectString(reqField(n, "title", path), path & ".title")
+  if n.hasKey("params"):
+    let params = expectObject(n["params"], path & ".params")
+    for name, p in params.pairs:
+      let pp = path & ".params." & name
+      if not isIdent(name):
+        fail(pp, "invalid param name '" & name & "' (must match ^[a-z][a-zA-Z0-9]*$)")
+      discard expectObject(p, pp)
+      checkKeys(p, pp, ["type"])
+      result.params.add IntentParam(name: name,
+        ptype: parseParamType(reqField(p, "type", pp), pp & ".type"))
+  let run = expectArray(reqField(n, "run", path), path & ".run")
+  for i in 0 ..< run.len:
+    result.run.add parseAction(run[i], path & ".run[" & $i & "]")
+
 # --- nodes -----------------------------------------------------------------
 
 proc parseNode(n: JsonNode, path: string): Node {.gcsafe.}
@@ -246,39 +280,70 @@ type
     stateKeys: HashSet[string]
     derivedNames: HashSet[string]
     screenIds: HashSet[string]
+    inIntent: bool ## true while validating an intent's `run`
+    paramNames: HashSet[string] ## that intent's declared params; empty outside one
 
-proc rootOf(pathStr, jsonPath: string): string =
+proc parsedOr(pathStr, jsonPath: string): ParsedPath =
   try:
-    parsePath(pathStr).root
+    return parsePath(pathStr)
   except PathParseError as e:
     fail(jsonPath, e.msg)
 
-proc validateReadRoot(ctx: ValCtx, pathStr, jsonPath: string, inList: bool) =
-  let root = rootOf(pathStr, jsonPath)
-  if root == "$item" or root == "$index":
-    if not inList:
-      fail(jsonPath, "'" & root & "' used outside a list template")
-  elif root notin ctx.stateKeys and root notin ctx.derivedNames:
-    fail(jsonPath, "dangling path root '" & root & "' (not a state key or derived name)")
+proc validateReadPath(ctx: ValCtx, pathStr, jsonPath: string, inList: bool) {.gcsafe.}
+  ## Forward-declared for the mutual recursion with `validateDynIndices`, and `{.gcsafe.}` for
+  ## the same reason `parseNode` is (§M6.a): Nim cannot infer effects through a forward
+  ## declaration, so without the pragma the whole parser — and every caller up to
+  ## `runGenLoop` — is assumed GC-unsafe, and the shell's worker thread will not compile.
 
-proc validateWriteRoot(ctx: ValCtx, pathStr, jsonPath: string, inList: bool) =
-  let root = rootOf(pathStr, jsonPath)
-  if root == "$index":
+proc validateDynIndices(ctx: ValCtx, p: ParsedPath, jsonPath: string, inList: bool) {.gcsafe.} =
+  ## A dynamic bracket index (§3.1) is itself a binding path — `meals[$params.mealIndex]`,
+  ## `list[$index]` — so it gets the same root check as any read. Validating it here is what
+  ## makes an undeclared `$params.x` an error rather than a runtime surprise.
+  for seg in p.segs:
+    if seg.kind == psIndexDyn:
+      validateReadPath(ctx, seg.expr, jsonPath, inList)
+
+proc validateParamRef(ctx: ValCtx, p: ParsedPath, jsonPath: string) =
+  if not ctx.inIntent:
+    fail(jsonPath, "'$params' used outside an intent")
+  if p.segs.len != 1 or p.segs[0].kind != psField:
+    fail(jsonPath, "'$params' must name exactly one declared param, e.g. '$params.mealIndex'")
+  if p.segs[0].name notin ctx.paramNames:
+    fail(jsonPath, "undeclared intent param '$params." & p.segs[0].name & "'")
+
+proc validateReadPath(ctx: ValCtx, pathStr, jsonPath: string, inList: bool) {.gcsafe.} =
+  let p = parsedOr(pathStr, jsonPath)
+  if p.root == "$params":
+    validateParamRef(ctx, p, jsonPath)
+    return
+  if p.root == "$item" or p.root == "$index":
+    if not inList:
+      fail(jsonPath, "'" & p.root & "' used outside a list template")
+  elif p.root notin ctx.stateKeys and p.root notin ctx.derivedNames:
+    fail(jsonPath, "dangling path root '" & p.root & "' (not a state key or derived name)")
+  validateDynIndices(ctx, p, jsonPath, inList)
+
+proc validateWritePath(ctx: ValCtx, pathStr, jsonPath: string, inList: bool) =
+  let p = parsedOr(pathStr, jsonPath)
+  if p.root == "$index":
     fail(jsonPath, "cannot write to '$index'")
-  elif root == "$item":
+  elif p.root == "$params":
+    fail(jsonPath, "cannot write to '$params' (intent arguments are read-only)")
+  elif p.root == "$item":
     if not inList:
       fail(jsonPath, "'$item' used outside a list template")
-  elif root in ctx.derivedNames:
-    fail(jsonPath, "write to derived (read-only) path root '" & root & "'")
-  elif root notin ctx.stateKeys:
-    fail(jsonPath, "dangling write path root '" & root & "'")
+  elif p.root in ctx.derivedNames:
+    fail(jsonPath, "write to derived (read-only) path root '" & p.root & "'")
+  elif p.root notin ctx.stateKeys:
+    fail(jsonPath, "dangling write path root '" & p.root & "'")
+  validateDynIndices(ctx, p, jsonPath, inList)
 
 proc validateBindable(ctx: ValCtx, b: Bindable, jsonPath: string, inList: bool) =
   if b.kind == bkBind:
-    validateReadRoot(ctx, b.path, jsonPath, inList)
+    validateReadPath(ctx, b.path, jsonPath, inList)
 
 proc validateCondition(ctx: ValCtx, c: Condition, jsonPath: string, inList: bool) =
-  validateReadRoot(ctx, c.path, jsonPath & ".path", inList)
+  validateReadPath(ctx, c.path, jsonPath & ".path", inList)
   if c.op notin {opTruthy, opFalsy}:
     validateBindable(ctx, c.value, jsonPath & ".value", inList)
 
@@ -287,15 +352,15 @@ proc validateActions(ctx: ValCtx, actions: seq[Action], jsonPath: string, inList
     let ap = jsonPath & "[" & $i & "]"
     case a.kind
     of akSet:
-      validateWriteRoot(ctx, a.setPath, ap & ".path", inList)
+      validateWritePath(ctx, a.setPath, ap & ".path", inList)
       validateBindable(ctx, a.setValue, ap & ".value", inList)
     of akToggle:
-      validateWriteRoot(ctx, a.togglePath, ap & ".path", inList)
+      validateWritePath(ctx, a.togglePath, ap & ".path", inList)
     of akAppend:
-      validateWriteRoot(ctx, a.appendPath, ap & ".path", inList)
+      validateWritePath(ctx, a.appendPath, ap & ".path", inList)
       validateBindable(ctx, a.appendValue, ap & ".value", inList)
     of akRemoveAt:
-      validateWriteRoot(ctx, a.removePath, ap & ".path", inList)
+      validateWritePath(ctx, a.removePath, ap & ".path", inList)
       validateBindable(ctx, a.removeIndex, ap & ".index", inList)
     of akNavigate:
       if a.screen notin ctx.screenIds:
@@ -320,9 +385,9 @@ proc validateNode(ctx: ValCtx, node: Node, jsonPath: string, inList: bool) =
     validateBindable(ctx, node.label, jsonPath & ".label", inList)
     validateActions(ctx, node.onTap, jsonPath & ".onTap", inList)
   of nkInput:
-    validateWriteRoot(ctx, node.bindPath, jsonPath & ".bind", inList)
+    validateWritePath(ctx, node.bindPath, jsonPath & ".bind", inList)
   of nkList:
-    validateReadRoot(ctx, node.source, jsonPath & ".source", inList)
+    validateReadPath(ctx, node.source, jsonPath & ".source", inList)
     validateNode(ctx, node.item, jsonPath & ".item", true)
   of nkConditional:
     validateCondition(ctx, node.cond, jsonPath & ".if", inList)
@@ -336,12 +401,10 @@ proc validateDerivedFrom(ir: IR, seed: JsonNode) =
   ## Statically ensure each derived reads from a state array (using the seed state).
   for name, d in ir.derived:
     let jp = "$.derived." & name & ".from"
-    let root = rootOf(d.fromPath, jp)
-    if not seed.hasKey(root):
-      fail(jp, "derived reads from unknown state root '" & root & "'")
-    var cur = seed
-    let p = parsePath(d.fromPath)
-    cur = seed[p.root]
+    let p = parsedOr(d.fromPath, jp)
+    if not seed.hasKey(p.root):
+      fail(jp, "derived reads from unknown state root '" & p.root & "'")
+    var cur = seed[p.root]
     var ok = true
     for seg in p.segs:
       case seg.kind
@@ -360,7 +423,8 @@ proc validateDerivedFrom(ir: IR, seed: JsonNode) =
 proc parseIR*(root: JsonNode): IR =
   ## Parse and strictly validate an IR document. Raises IrError with a pathed message.
   discard expectObject(root, "$")
-  checkKeys(root, "$", ["irVersion", "meta", "theme", "state", "derived", "screens", "entry"])
+  checkKeys(root, "$",
+    ["irVersion", "meta", "theme", "state", "derived", "intents", "screens", "entry"])
 
   result.irVersion = expectString(reqField(root, "irVersion", "$"), "$.irVersion")
   if result.irVersion != "0.1":
@@ -380,6 +444,15 @@ proc parseIR*(root: JsonNode): IR =
     let der = expectObject(root["derived"], "$.derived")
     for name, d in der.pairs:
       result.derived[name] = parseDerived(d, "$.derived." & name)
+
+  result.intents = initOrderedTable[string, Intent]()
+  if root.hasKey("intents"):
+    let ints = expectObject(root["intents"], "$.intents")
+    for id, intent in ints.pairs:
+      let ip = "$.intents." & id
+      if not isIdent(id):
+        fail(ip, "invalid intent id '" & id & "' (must match ^[a-z][a-zA-Z0-9]*$)")
+      result.intents[id] = parseIntent(intent, ip)
 
   let screens = expectArray(reqField(root, "screens", "$"), "$.screens")
   if screens.len < 1: fail("$.screens", "at least one screen is required")
@@ -411,6 +484,15 @@ proc parseIR*(root: JsonNode): IR =
 
   for i, s in result.screens:
     validateNode(ctx, s.root, "$.screens[" & $i & "].root", false)
+
+  # An intent's `run` is an ordinary action list validated by the ordinary rules; the only
+  # difference is that its declared params are in scope (and `$params` is in scope nowhere
+  # else, which is what the `inIntent` flag buys).
+  for id, intent in result.intents:
+    var ictx = ctx
+    ictx.inIntent = true
+    for p in intent.params: ictx.paramNames.incl p.name
+    validateActions(ictx, intent.run, "$.intents." & id & ".run", false)
 
   if result.entry notin ctx.screenIds:
     fail("$.entry", "entry references unknown screen '" & result.entry & "'")
