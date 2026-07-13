@@ -29,15 +29,25 @@ import ./chrome
 
 # --- webview binding (old struct-based C API) ------------------------------
 
-{.passc: "-DWEBVIEW_STATIC -DWEBVIEW_IMPLEMENTATION -DWEBVIEW_GTK=1".}
+{.passc: "-DWEBVIEW_STATIC -DWEBVIEW_IMPLEMENTATION".}
 {.passc: "-I" & currentSourcePath().parentDir.}
 when defined(linux):
+  {.passc: "-DWEBVIEW_GTK=1".}
   {.passc: staticExec("pkg-config --cflags gtk+-3.0 webkit2gtk-4.1").}
   {.passl: staticExec("pkg-config --libs gtk+-3.0 webkit2gtk-4.1").}
+elif defined(macosx):
+  {.passc: "-DWEBVIEW_COCOA=1 -x objective-c".}
+  {.passl: "-framework Cocoa -framework WebKit".}
 
 const wvHeader = currentSourcePath().parentDir / "webview.h"
 
 type
+  ConstCstring {.importc: "const char *", nodecl.} = cstring
+    ## The header types the invoke callback's argument as `const char *`. Nim's `cstring`
+    ## is `char *`, which clang rejects as an incompatible function-pointer type when the
+    ## Cocoa backend compiles this as Objective-C. Naming the const form keeps both
+    ## backends' signatures exact rather than silencing the diagnostic.
+
   WebviewObj {.importc: "struct webview", header: wvHeader, bycopy.} = object
     url {.importc.}: cstring
     title {.importc.}: cstring
@@ -45,7 +55,7 @@ type
     height {.importc.}: cint
     resizable {.importc.}: cint
     debug {.importc.}: cint
-    externalInvokeCb {.importc: "external_invoke_cb".}: proc(w: ptr WebviewObj, arg: cstring) {.cdecl.}
+    externalInvokeCb {.importc: "external_invoke_cb".}: proc(w: ptr WebviewObj, arg: ConstCstring) {.cdecl.}
   Webview = ptr WebviewObj
   DispatchFn = proc(w: Webview, arg: pointer) {.cdecl.}
 
@@ -237,7 +247,7 @@ proc onReady(w: Webview) =
   if prov.key.len == 0:
     notice(w, "No " & missingKeyName() & " set — cannot generate.")
 
-proc onInvoke(w: ptr WebviewObj, arg: cstring) {.cdecl.} =
+proc onInvoke(w: ptr WebviewObj, arg: ConstCstring) {.cdecl.} =
   ## Every intent from the page arrives here, on the UI thread.
   var req: JsonNode
   try: req = parseJson($arg)

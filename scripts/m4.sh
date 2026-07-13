@@ -21,7 +21,7 @@ step "M4.a  build native webview shell (-d:release --opt:size, strip)"
 nim c --hints:off -d:release -d:ssl --opt:size --passC:-flto --passL:-flto \
   -o:build/mealshamer src/shell/main.nim
 strip build/mealshamer
-BYTES=$(stat -c%s build/mealshamer)
+BYTES=$(wc -c < build/mealshamer | tr -d " ")
 MB=$(awk "BEGIN{printf \"%.2f\", $BYTES/1048576}")
 echo "binary: build/mealshamer  size: ${MB} MB (${BYTES} bytes)"
 if [ "$BYTES" -lt 5242880 ]; then
