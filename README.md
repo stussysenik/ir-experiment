@@ -133,6 +133,70 @@ and on a Mac, `swiftc -typecheck` compiles it against Apple's real `AppIntents` 
 `@Parameter` types come from the IR's *declared* contract; nothing is inferred from a sample
 value. Types are the one thing a runtime like this must never guess.
 
-**What is not claimed:** Siri does not yet invoke these in a shipping app. `IRRuntime.dispatch`
-has a frozen signature and an empty body — M9 (the shared persistent store) is what binds it to
-a live app. M7 proves the compiler, and the typechecker is what makes that proof binary.
+**What is not claimed (at M7):** Siri does not yet invoke these in a shipping app.
+`IRRuntime.dispatch` has a frozen signature and an empty body. M7 proves the compiler, and the
+typechecker is what makes that proof binary. Closing the body is M8.
+
+## The store leaves the page, and the loop closes (M8)
+
+```sh
+scripts/verify.sh m8      # everything above, plus the store's laws under 8 racing processes,
+                          # cross-process dispatch, and Swift compiling → linking → RUNNING it
+```
+
+M7's gap was structural, not a missing feature: **the store lived in the webview's JS heap.** An
+App Intent runs in another process — usually while the app is not running at all — so there was
+no address it could write to. M8 moves the authority onto disk (SPEC §3.8):
+
+```
+~/Library/Application Support/IRRuntime/meal-shamer/
+  app.ir.json    the head version's document — the intents that are installed
+  store.json     {"rev": 7, "screen": "grocery", "state": {…}}   ← the authority
+```
+
+The renderer is now a **projection** of that file. Every writer — a finger, a Siri phrase, a cron
+job — serializes through one lock and lands with an atomic rename.
+
+**The demo, with no app running at all:**
+
+```sh
+build/irstore init fixtures/meal-shamer.ir.json        # install the app + its capability surface
+build/irstore dispatch meal-shamer markCooked '{"mealIndex":2}'
+build/irstore get meal-shamer                          # rev 1 — Wednesday is cooked
+build/mealshamer                                       # NOW open the window: the star is there
+```
+
+Then, while the window is open, run the dispatch again from another terminal — the star appears,
+the shame message clears and the grocery list drops the eggs, **in a window nobody touched**. A
+200 ms watcher notices the file moved and pushes the snapshot in; the renderer commits it through
+the same signal a tap raises. (That last step is the one thing the gate cannot prove for you — it
+needs a display — so `scripts/m8.sh` says so instead of implying its green exit covers it.)
+
+`IRRuntime.dispatch` is no longer empty, and its **signature never changed** — `dispatcher` was
+always the seam a host was meant to fill:
+
+```swift
+public static func dispatch(_ intent: String, _ argsJSON: String) -> Bool {
+    let dispatcher = self.dispatcher ?? IRSharedStore.install()   // dlopen → ir_dispatch
+    return dispatcher(intent, argsJSON)
+}
+```
+
+Lazy install is what makes a **cold** invocation work, and cold is the common case for an
+assistant: Siri fires when the app isn't running, so there was no launch in which a host could
+have installed anything. The intent process mutates the file and exits; the app renders it when
+it next opens. An IPC-to-the-running-app design would simply fail that case.
+
+Two writers, and the asymmetry is the design. An **intent** is replayed against the freshest state
+under the lock, so it can always be applied — it never loses a race. A **tap** cannot be replayed
+(its actions ran against `$item`/`$index` scope the file knows nothing about), so it is offered
+with a compare-and-swap on `rev` and *yields* to the authority if it lost. Lost updates are
+impossible in either direction. `tests/test_store.nim` proves it with **8 real OS processes**
+racing for the lock — and removing the lock makes that test fail, which is the only reason it is
+worth having.
+
+**What is still not claimed:** that **Siri** speaks to this app. Discovery by Siri/Shortcuts needs
+a signed `.app` bundle whose AppIntents metadata is registered with LaunchServices — packaging,
+not runtime. That is **M9, the bundle**, and it is the honest remaining gap. Everything on the
+runtime side of that boundary now runs: Swift → C ABI → `runIntent` → a store the window redraws
+from, proven by `swiftc` compiling, linking, and *executing* the generated bridge.

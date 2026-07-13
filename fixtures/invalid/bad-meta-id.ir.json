@@ -1,0 +1,93 @@
+{
+  "irVersion": "0.1",
+  "meta": {
+    "name": "Test",
+    "id": "../../../etc/passwd"
+  },
+  "theme": {
+    "palette": {
+      "bg": "#fff",
+      "surface": "#eee",
+      "primary": "#111",
+      "accent": "#c90",
+      "text": "#000",
+      "muted": "#999"
+    },
+    "typography": {
+      "titleFont": "sans-serif",
+      "bodyFont": "serif",
+      "scale": 1
+    },
+    "shape": {
+      "radius": "8px",
+      "borderWidth": "1px"
+    },
+    "motion": {
+      "transition": "200ms ease",
+      "confetti": false
+    },
+    "voice": {
+      "hello": "Ciao"
+    }
+  },
+  "state": {
+    "items": [
+      {
+        "id": "a",
+        "done": false,
+        "tags": [
+          "x"
+        ]
+      }
+    ]
+  },
+  "derived": {
+    "open": {
+      "from": "items",
+      "where": {
+        "path": "done",
+        "op": "falsy"
+      }
+    }
+  },
+  "screens": [
+    {
+      "id": "home",
+      "root": {
+        "type": "stack",
+        "direction": "vertical",
+        "children": [
+          {
+            "type": "text",
+            "value": {
+              "$bind": "items[0].id"
+            }
+          },
+          {
+            "type": "button",
+            "label": "Go",
+            "onTap": [
+              {
+                "do": "navigate",
+                "screen": "home"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "entry": "home",
+  "intents": {
+    "markDone": {
+      "title": "Mark done",
+      "run": [
+        {
+          "do": "set",
+          "path": "items[0].done",
+          "value": true
+        }
+      ]
+    }
+  }
+}

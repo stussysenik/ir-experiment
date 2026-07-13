@@ -30,6 +30,7 @@ const invalidFixtures = [
   ("params-outside-intent", staticRead("../fixtures/invalid/params-outside-intent.ir.json"), "$params"),
   ("bad-intent-id", staticRead("../fixtures/invalid/bad-intent-id.ir.json"), "Mark_Cooked"),
   ("write-to-params", staticRead("../fixtures/invalid/write-to-params.ir.json"), "$params"),
+  ("bad-meta-id", staticRead("../fixtures/invalid/bad-meta-id.ir.json"), "../../../etc/passwd"),
 ]
 
 const expectedGroceries = """

@@ -73,3 +73,27 @@ suite "intent emitter — the same document compiles to the same bytes":
     var ir = parseIRString(mealShamer)
     ir.intents.clear()
     check generateSwift(ir).len == 0
+
+suite "intent emitter — the bridge to the shared store (§M8)":
+  test "the app id is DECLARED into the bridge, not inferred":
+    let support = generateSwift(parseIRString(mealShamer))[1][1]
+    check "public static let appId = \"meal-shamer\"" in support
+    ## It is the store's directory name as well as a Swift literal, which is exactly why the
+    ## parser now holds `meta.id` to `^[a-z0-9-]+$` (an id of `../../etc` was a traversal).
+
+  test "M7's frozen signature is still frozen — M8 filled the body, it did not widen the seam":
+    let support = generateSwift(parseIRString(mealShamer))[1][1]
+    check "public static var dispatcher: ((String, String) -> Bool)?" in support
+    check "public static func dispatch(_ intent: String, _ argsJSON: String) -> Bool" in support
+
+  test "dispatch reaches the C ABI, and survives the library being absent":
+    let support = generateSwift(parseIRString(mealShamer))[1][1]
+    check "dlsym(handle, \"ir_dispatch\")" in support
+    check "self.dispatcher ?? IRSharedStore.install()" in support
+    check "return { _, _ in false }" in support ## → perform() throws .noRuntime, as in M7
+
+  test "an emitter is a formatter: an id the parser would have rejected is refused, not repaired":
+    var ir = parseIRString(mealShamer)
+    ir.metaId = "../../../etc/passwd"
+    expect ValueError:
+      discard generateSwift(ir)

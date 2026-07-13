@@ -124,6 +124,17 @@ proc isIdent(s: string): bool =
     if c notin {'a' .. 'z', 'A' .. 'Z', '0' .. '9'}: return false
   true
 
+proc isSlug(s: string): bool =
+  ## `^[a-z0-9-]+$` — the shape `schema/ir.schema.json` has always required of `meta.id`, and
+  ## which the parser never actually checked. §M8 is what made that gap load-bearing: `meta.id`
+  ## became the shared store's **directory name**, so an id of `../../../etc/passwd` was a path
+  ## traversal, and it is also interpolated into a Swift string literal by the emitter. Both
+  ## consumers were relying on a guarantee only the schema was making. Now the parser makes it.
+  if s.len == 0: return false
+  for c in s:
+    if c notin {'a' .. 'z', '0' .. '9', '-'}: return false
+  true
+
 proc parseParamType(n: JsonNode, path: string): ParamType =
   let s = expectString(n, path)
   for pt in ParamType:
@@ -434,6 +445,8 @@ proc parseIR*(root: JsonNode): IR =
   checkKeys(meta, "$.meta", ["name", "id"])
   result.metaName = expectString(reqField(meta, "name", "$.meta"), "$.meta.name")
   result.metaId = expectString(reqField(meta, "id", "$.meta"), "$.meta.id")
+  if not isSlug(result.metaId):
+    fail("$.meta.id", "invalid app id '" & result.metaId & "' (must match ^[a-z0-9-]+$)")
 
   result.theme = parseTheme(reqField(root, "theme", "$"), "$.theme")
 

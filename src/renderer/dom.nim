@@ -52,6 +52,10 @@ type
     store*: Store
     root: El
     current*: string
+    rev*: int       ## §3.8 — the shared store's revision this projection was built from.
+    applying*: bool ## true while authoritative state is being applied *inbound*; a commit
+                    ## raised during it must not be persisted back out, or an external write
+                    ## would echo forever between the file and the page.
 
 proc classFor(node: Node, extra: string): string =
   result = extra
@@ -204,6 +208,24 @@ proc newRenderer*(ir: IR, rootId: string = "root"): Renderer =
   r.store.subscribe(proc() = renderScreen(r))
   applyTheme(r)
   renderScreen(r)
+
+proc applyState*(r: Renderer, rev: int, screen: string, state: JsonNode) =
+  ## §3.8 — the renderer is a **projection** of the shared store, and this is where the
+  ## authority lands. Somebody else (a Siri phrase, a widget, a background job, another
+  ## window) moved the file; we swap their state in and `commit()`.
+  ##
+  ## `commit()` and not a bespoke redraw: it recomputes derived collections and notifies every
+  ## subscriber through the exact signal a button tap raises. So the grocery list cannot drift
+  ## from the meals it is derived from, and the renderer still does not know intents exist.
+  r.applying = true
+  try:
+    r.rev = rev
+    if screen.len > 0 and r.ir.screenById(screen) >= 0:
+      r.current = screen ## navigation is state an external caller may legitimately move
+    r.store.state = state
+    r.store.commit()
+  finally:
+    r.applying = false
 
 proc remountIR*(old: Renderer, ir: IR, rootId = "root"): Renderer =
   ## §M5.b state-preserving morph: build a fresh renderer for a newly-generated IR, but

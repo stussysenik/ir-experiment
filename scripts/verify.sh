@@ -84,6 +84,17 @@ m7() {
   ok "M7 checks pass"
 }
 
+# ---------------------------------------------------------------------------
+m8() {
+  step "M8.d  the renderer is a projection of the shared store (external write → redraw)"
+  npx playwright test e2e/live-store.spec.ts
+  ok "live-store e2e pass"
+
+  step "M8  the shared store: cross-process dispatch, and Swift actually running it"
+  bash scripts/m8.sh
+  ok "M8 checks pass"
+}
+
 MILESTONE="${1:-}"
 case "$MILESTONE" in
   m1) m1 ;;
@@ -93,7 +104,8 @@ case "$MILESTONE" in
   m5) m1; m2; m3; m4; m5 ;;
   m6) m1; m2; m3; m4; m5; m6 ;;
   m7) m1; m2; m3; m4; m5; m6; m7 ;;
-  *) echo "usage: scripts/verify.sh m1|m2|m3|m4|m5|m6|m7" >&2; exit 2 ;;
+  m8) m1; m2; m3; m4; m5; m6; m7; m8 ;;
+  *) echo "usage: scripts/verify.sh m1|m2|m3|m4|m5|m6|m7|m8" >&2; exit 2 ;;
 esac
 
 printf '\n\033[1;32m=== %s GREEN ===\033[0m\n' "$MILESTONE"

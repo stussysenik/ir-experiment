@@ -44,9 +44,11 @@ proc setDisabled(e: El; d: bool) {.importjs: "(#.disabled = #)".}
 proc scrollToEnd(e: El) =
   {.emit: "`e`.scrollTop = `e`.scrollHeight;".}
 
-proc sendIntent(payload: cstring) =
+proc sendIntent*(payload: cstring) =
   ## The one bridge out. In the shell this reaches native code; in the web build it lands in
   ## `window.__intents`, which Playwright reads — same call site, no branch in the panels.
+  ## §M8 sends `install` and `persist` through it too: the shared store is not a second
+  ## channel, it is another thing this one channel carries.
   {.emit: """
   if (window.external && window.external.invoke) window.external.invoke(`payload`);
   else { window.__intents = window.__intents || []; window.__intents.push(JSON.parse(`payload`)); }

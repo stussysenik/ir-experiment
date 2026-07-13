@@ -25,6 +25,7 @@ when defined(js):
 import std/[json, os, strutils, times, atomics, httpclient]
 import ../gen/provider
 import ../gen/history
+import ../host/store
 import ./chrome
 
 # --- webview binding (old struct-based C API) ------------------------------
@@ -70,6 +71,12 @@ proc webviewExit(w: Webview) {.importc: "webview_exit", header: wvHeader.}
 
 var
   evChan: Channel[string] ## worker → UI, serialized events. The only thing that crosses.
+  storeChan: Channel[int] ## watcher → UI: "the shared store is at rev N". §M8's producer on
+                          ## the event path M6 built — a rev, not a document: every JsonNode
+                          ## stays on the main thread, so the watcher is gcsafe by construction.
+  watchChan: Channel[string] ## UI → watcher: the store file to watch (it changes when the
+                             ## running app does). A channel, because a `string` global read
+                             ## from a thread would not be gcsafe.
   activeGen: Atomic[int]  ## bumped on every submit and on cancel; older events are stale.
   wv: Webview             ## read by the worker solely to wake the UI thread
 
@@ -79,6 +86,8 @@ var
   histDir: string
   logFile: string
   busy = false
+  currentApp = ""  ## §M8 — the appId the page is showing; the page is the source of truth for it
+  syncedRev = 0    ## the rev this window is known to be in sync with; guards the echo
 
 # --- talking to the page (main thread only) --------------------------------
 
@@ -142,11 +151,30 @@ proc handleEvent(w: Webview, msg: string) =
   else:
     pushEvent(w, ev) ## attemptStart / rateLimited / attemptResult, verbatim
 
+proc onStoreChanged(w: Webview, rev: int) =
+  ## §3.8 — somebody else moved the shared store. That somebody is exactly the caller M7 had
+  ## nothing to offer: a Siri phrase, a widget, a background job, `irstore` in another terminal.
+  ## We push the authority into the page; the renderer commits it and redraws through the same
+  ## signal a tap raises, and never learns where it came from.
+  ##
+  ## `rev <= syncedRev` is our own write coming back around. Ignoring it is the whole echo guard.
+  if currentApp.len == 0 or rev <= syncedRev: return
+  let snap = try: readSnapshot(currentApp)
+             except CatchableError as e:
+               notice(w, "shared store unreadable: " & e.msg)
+               return
+  syncedRev = snap.rev
+  evalJs(w, "window.__applyState", snapshotJson(snap))
+
 proc drain(w: Webview) =
   while true:
     let (ok, msg) = evChan.tryRecv()
     if not ok: break
     handleEvent(w, msg)
+  while true:
+    let (ok, rev) = storeChan.tryRecv()
+    if not ok: break
+    onStoreChanged(w, rev)
 
 proc onDispatch(w: Webview, arg: pointer) {.cdecl.} =
   drain(w)
@@ -183,7 +211,32 @@ proc worker(payload: string) {.thread.} =
   else:
     post(%*{"ev": "failed", "errors": %o.errorPaths})
 
+# --- the store watcher (worker thread) -------------------------------------
+
+proc storeWatcher() {.thread.} =
+  ## Polls the shared store's `rev` and wakes the UI when it moves. Polling, deliberately:
+  ## an mtime-watch API (FSEvents, inotify) would be per-platform and would buy nothing —
+  ## an assistant's write is a human-scale event, and 200 ms is imperceptible next to it.
+  ## Right-sized beats clever, and this keeps the file the *only* channel between processes.
+  var path = ""
+  var lastRev = -1
+  while true:
+    while true: ## the running app changed → watch its store instead
+      let (ok, p) = ({.cast(gcsafe).}: watchChan.tryRecv())
+      if not ok: break
+      path = p
+      lastRev = -1
+    if path.len > 0:
+      let rev = readRev(path)
+      if rev >= 0 and rev != lastRev:
+        lastRev = rev
+        {.cast(gcsafe).}:
+          storeChan.send(rev)
+          if wv != nil: webviewDispatch(wv, onDispatch, nil)
+    sleep(200)
+
 var workers: seq[ptr Thread[string]]
+var watcher: Thread[void]
 
 proc spawnWorker(payload: string) =
   var live: seq[ptr Thread[string]]
@@ -247,6 +300,51 @@ proc onReady(w: Webview) =
   if prov.key.len == 0:
     notice(w, "No " & missingKeyName() & " set — cannot generate.")
 
+proc onInstall(w: Webview, req: JsonNode) =
+  ## The page mounted a version (§3.8). Two things follow.
+  ##
+  ## **The capability surface is installed** — `app.ir.json` is rewritten with the document the
+  ## page is now showing, so the intents an assistant can call are always the *head version's*.
+  ## Morph the app and its capabilities morph with it; that falls out, it is not a feature.
+  ##
+  ## **The store settles per the mount semantics**, which live in the renderer (§M5.b/§M6.c) and
+  ## are not re-decided here. `boot` is a *resume*, so a persisted store outranks the document's
+  ## seed — that is what "persistent" means. A `mount`/`remount` is an edit, so the state the
+  ## renderer arrived at (reset, or overlapping keys carried forward) becomes the new authority.
+  let appId = req{"appId"}.getStr
+  if appId.len == 0: return
+  try:
+    let irText = req{"ir"}.getStr
+    let state = req{"state"}
+    let screen = req{"screen"}.getStr
+    initApp(appId, irText, state, screen) ## always writes the surface; seeds only if never run
+    let snap = if req{"mode"}.getStr == "boot": readSnapshot(appId)
+               else: forceWrite(appId, screen, state)
+    currentApp = appId
+    syncedRev = snap.rev
+    watchChan.send(statePath(appId))
+    evalJs(w, "window.__applyState", snapshotJson(snap))
+  except CatchableError as e:
+    notice(w, "could not install the shared store: " & e.msg)
+
+proc onPersist(w: Webview, req: JsonNode) =
+  ## A tap (or an input, or an in-process intent) committed, and offers its state to the file.
+  ## Compare-and-swap on `rev`: a tap cannot be replayed against fresher state, so if a *
+  ## replayable* writer — an intent, from any process — got there first, the tap yields and the
+  ## page re-renders from the authority. Lost updates are impossible in either direction.
+  let appId = req{"appId"}.getStr
+  if appId.len == 0 or appId != currentApp: return
+  try:
+    let (ok, snap) = casWrite(appId, req{"rev"}.getInt, req{"screen"}.getStr, req{"state"})
+    syncedRev = snap.rev
+    if ok:
+      discard webviewEval(w, cstring("window.__applyRev(" & $snap.rev & ")"))
+    else:
+      evalJs(w, "window.__applyState", snapshotJson(snap))
+      notice(w, "A capability moved the store mid-tap — reloaded from the shared store.")
+  except CatchableError as e:
+    notice(w, "could not persist: " & e.msg)
+
 proc onInvoke(w: ptr WebviewObj, arg: ConstCstring) {.cdecl.} =
   ## Every intent from the page arrives here, on the UI thread.
   var req: JsonNode
@@ -256,6 +354,8 @@ proc onInvoke(w: ptr WebviewObj, arg: ConstCstring) {.cdecl.} =
   of "ready": onReady(w)
   of "generate": onGenerate(w, req)
   of "checkout": onCheckout(w, req)
+  of "install": onInstall(w, req)
+  of "persist": onPersist(w, req)
   of "cancel":
     if not busy: return
     discard activeGen.fetchAdd(1) ## whatever is in flight is now answering a dead question
@@ -271,7 +371,10 @@ proc main() =
   histDir = historyDir()
   session = loadGraph(histDir) ## the session survives a restart
   evChan.open()
+  storeChan.open()
+  watchChan.open()
   activeGen.store(0)
+  createThread(watcher, storeWatcher) ## §M8 — the window follows the shared store, always
 
   ## Prime httpclient's lazily-created global SSL context here, on the main thread, while no
   ## worker exists. Cancel can leave one worker in flight as the next starts, and two threads
