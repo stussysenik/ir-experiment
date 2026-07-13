@@ -363,9 +363,13 @@ proc onInvoke(w: ptr WebviewObj, arg: ConstCstring) {.cdecl.} =
     pushEvent(w, %*{"ev": "cancelled"})
   else: discard
 
-# --- main ------------------------------------------------------------------
+# --- the shell's body ------------------------------------------------------
+#
+# §M9 gave `main` away. An App Intent is a type the OS looks up inside an app bundle's main
+# executable, so in the bundle Swift owns the entry point and calls in here (`shell/lib.nim`).
+# Nothing else moved: this is the same body, and `build/mealshamer` still runs it directly.
 
-proc main() =
+proc runShell*() =
   prov = resolveProvider()
   logFile = getEnv("IR_GEN_LOG", "gen/log.jsonl")
   histDir = historyDir()
@@ -395,4 +399,4 @@ proc main() =
   evChan.close()
 
 when isMainModule:
-  main()
+  runShell()

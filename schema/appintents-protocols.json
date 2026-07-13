@@ -1,0 +1,19 @@
+[
+  "AppEntity",
+  "AppEnum",
+  "AppIntent",
+  "AppShortcutsProvider",
+  "AssistantEntity",
+  "AssistantEnum",
+  "AssistantIntent",
+  "DynamicOptionsProvider",
+  "EntityIdentifierConvertible",
+  "EntityQuery",
+  "EntityStringQuery",
+  "IntentDescription",
+  "PersistentlyIdentifiable",
+  "TransientAppEntity",
+  "URLRepresentableEntity",
+  "URLRepresentableEnum",
+  "URLRepresentableIntent"
+]

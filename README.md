@@ -195,8 +195,46 @@ impossible in either direction. `tests/test_store.nim` proves it with **8 real O
 racing for the lock — and removing the lock makes that test fail, which is the only reason it is
 worth having.
 
-**What is still not claimed:** that **Siri** speaks to this app. Discovery by Siri/Shortcuts needs
-a signed `.app` bundle whose AppIntents metadata is registered with LaunchServices — packaging,
-not runtime. That is **M9, the bundle**, and it is the honest remaining gap. Everything on the
-runtime side of that boundary now runs: Swift → C ABI → `runIntent` → a store the window redraws
-from, proven by `swiftc` compiling, linking, and *executing* the generated bridge.
+M8's gap was packaging: `build/mealshamer` is a bare Mach-O, and **LaunchServices cannot index a
+bare Mach-O**, so the intents the document declared were offered to no one.
+
+## M9 — the bundle: the OS is willing to look inside
+
+```sh
+scripts/verify.sh m9      # runs m1–m8, then builds, signs and registers the app
+scripts/bundle.sh         # just the bundle: build/MealShamer.app
+```
+
+An App Intent is not a message delivered to a running process — it is a **type the OS looks up
+inside an app bundle's main executable**. So Swift takes `main` (it carries the generated
+intents), and the Nim shell — window, webview, generator, store watcher — becomes
+`libirshell.a`, entered through one exported symbol. It gave up `main` and nothing else;
+`build/mealshamer` still runs the same `runShell()`, so m1–m8 point at it unchanged.
+
+`Info.plist` is **emitted from the document** (`src/gen/bundle.nim`), under the same law as the
+Swift: pure, deterministic, golden-tested by byte equality on both backends. A hand-written plist
+would have made the bundle the one artifact you had to author per app — quietly falsifying the
+thesis that an app is a function of its document.
+
+The AppIntents metadata is extracted with bare `swiftc` + the toolchain's
+`appintentsmetadataprocessor` — **no `.xcodeproj`** (spiked before the design was written; if it
+had needed one, the design would have been different). Then a development-identity signature, then
+`lsregister`.
+
+The gate's load-bearing assertion is the one it cannot author: **`lsregister -dump` returns the
+bundle — the OS's answer, not ours** — and the metadata the OS indexed names all three declared
+intents, carrying the document's own Siri phrases (`"Mark a meal cooked in ${applicationName}"`).
+
+**What is still not claimed:** that **the words leaving your mouth** are verified by an exit code.
+"Hey Siri, mark a meal cooked" is a human act against a system service; no CI script can speak it,
+and no macOS CLI enumerates app-provided `AppShortcuts` either. Everything up to the microphone is
+green. **Hand-verify:** open **Shortcuts.app** and look for *Mark a meal cooked* / *Leave a note on
+a meal* / *Open the grocery list*; run one; the window moves. `scripts/m9.sh` prints what it did
+not prove rather than letting its green exit imply it — as M6 did for "the window stays alive" and
+M8 did for the repainting window.
+
+One risk was recorded in the proposal before building and is **not fully closed**: the webview
+binary is not an idiomatic `NSApplication`, and whether the OS will launch *it* to service a
+**cold** invocation is exactly what only a spoken sentence can answer. The app does launch, run,
+and take a cross-process write while running — but that last question stays open until someone
+says the sentence.

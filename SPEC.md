@@ -357,6 +357,41 @@ Work strictly in order. Each milestone ends with `scripts/verify.sh mN` exiting 
 
 ---
 
+### M9 — The bundle: the OS is willing to look inside
+
+**Why:** M8 finished the runtime side of the capability surface and left, in writing, one gap: *Siri does not speak to this app.* The cause was not a missing capability — every link from a spoken intent to a redrawn window already ran. The cause was that `build/mealshamer` is a bare Mach-O, and **LaunchServices cannot index a bare Mach-O**. The intents this IR declares were being offered to no one. M9 produces the artifact the OS is willing to open.
+
+#### 9.a Swift takes `main`, and the shell becomes a library
+This is the milestone's one structural change, and it is **forced, not chosen**. An App Intent is not a message delivered to a running process: it is a *type the OS looks up inside an app bundle's main executable*. So the generated `MealShamerIntents.swift` must be compiled **into** `Contents/MacOS/MealShamer`, which makes the app's main executable a Swift binary, which means the Nim shell must stop owning `main`.
+
+It gives up `main` and nothing else. `src/shell/main.nim`'s body becomes `runShell()` — same window, same webview, same generator worker, same `Channel` + `webview_dispatch` ownership rule, same store watcher. `src/shell/lib.nim` exports `ir_shell_main` (`NimMain()`, then `runShell()`), built to `libirshell.a` with `--app:staticlib`. `scripts/swift/AppMain.swift` binds it with `@_silgen_name` — no bridging header, the same reason M8 reached its runtime by `dlopen` (§8.c): the bundle keeps building with plain `swiftc`.
+
+`build/mealshamer` **stays**, built from the same `runShell()`. It is the dev loop, and m1–m8's gates keep pointing at it unchanged. Two entry points over one body is what lets M9 add an artifact without putting eight milestones at risk.
+
+#### 9.b The bundle is a function of the document
+`src/gen/bundle.nim` emits `Info.plist` from the parsed IR under the same law as the Swift emitter — pure, deterministic, golden-tested by byte equality on both backends (`tests/test_bundle.nim`). A hand-written plist in the repo would have quietly falsified the project's whole thesis: the bundle would be the one artifact you had to author per app. `CFBundleExecutable` is `Pascal(meta.id)`; `CFBundleName` is `meta.name`, XML-escaped — a display name is free text and is the one input the emitters *repair* rather than assert, because it was never claimed to be XML.
+
+#### 9.c Metadata extraction, with no `.xcodeproj`
+`swiftc -c -wmo -parse-as-library -emit-const-values-path` (gathering the AppIntents protocols listed in `schema/appintents-protocols.json`) → `appintentsmetadataprocessor` → `Contents/Resources/Metadata.appintents`. Spiked and confirmed **before** the proposal was written, because if it had required an Xcode project the design would have been a different one. It does not. The build stays a reviewable shell script and the emitted artifacts stay diffable.
+
+Signed with a **development** identity, then `lsregister`. Ad-hoc signing (`-s -`) is deliberately refused: LaunchServices indexes ad-hoc bundles' AppIntents inconsistently, and a gate that goes green on an artifact the assistant would reject is worse than no gate.
+
+**Accept:** `scripts/verify.sh m9` exits 0 (runs m1–m8 first):
+- (a) the bundle is a function of the document: `CFBundleIdentifier` is `meta.id` (prefixed), the binary's `minos` honours the plist's own `LSMinimumSystemVersion`, and `extract.actionsdata` — *the file the OS reads* — names all three **declared** intents.
+- (b) `codesign --verify --deep --strict` passes.
+- (c) `lsregister -dump` returns the bundle. **The passing assertion is the OS's answer, not ours.**
+- (d) M8 does not regress: a separate process still moves the store the bundled app reads (`rev 0 → 1`), proving the shell surrendering `main` cost nothing.
+
+**What M9 does *not* claim:** that **the words leaving your mouth** are verified by an exit code. "Hey Siri, mark a meal cooked" is a human act against a system service; no CI script can speak it, and no CLI on macOS enumerates app-provided `AppShortcuts` either. The gate proves everything up to the microphone — signed, indexed, and the indexed metadata carries the document's own Siri phrases (`"Mark a meal cooked in ${applicationName}"`). The last step is hand-verified in Shortcuts.app, and `scripts/m9.sh` prints what it did not prove rather than letting a green exit imply it.
+
+**Divergences from the M9 proposal, and why:**
+- *`CFBundleIdentifier` is `com.irruntime.<meta.id>`, not bare `meta.id`.* The design said `meta.id`. `meal-shamer` is a legal identifier but not the reverse-DNS shape the OS's registries are built around. The prefix is a constant, so the identifier stays a **total function of the document** — which was the actual requirement — while looking like what LaunchServices expects to index.
+- *The Nim static library is pinned to `-mmacosx-version-min=13.0`.* Without it the linker built the Nim objects for the host's macOS and warned they were newer than the Swift target — which would have made the emitted plist's `LSMinimumSystemVersion 13.0` a **false claim**. The plist is generated from the document; the binary has to actually honour it. The gate now asserts `minos 13.0` on the binary rather than trusting the plist.
+- *`scripts/m9.sh` buffers `lsregister -dump` instead of piping it to `grep -q`.* `grep -q` exits at the first match, `lsregister` takes `SIGPIPE`, and under `set -o pipefail` the pipeline reported failure **on a successful match**. Caught because the gate declared the app unregistered while the OS knew it perfectly well. A false negative is the same class of lie as a false positive, and a gate that can lie in either direction is not a gate.
+- *The recorded risk did not bite — and is not fully closed either.* The proposal predicted the non-`NSApplication` webview binary might not service a cold invocation. The bundled app **does** launch and run (Swift `main` → `ir_shell_main` → the window), and the store moves cross-process while it runs. But whether the OS will launch *this* binary to run `perform()` for a **cold** Siri invocation is exactly the thing only a spoken sentence can answer, so it stays open until hand-verified. The `NSApplication` fallback in the proposal remains the fix if it bites.
+
+---
+
 ## 5. Engineering rules
 - Strict style: `--styleCheck:error`; no `{.cast.}`/unchecked tricks; core modules import nothing platform-specific.
 - Every bug found during development gets a failing test first, then the fix.

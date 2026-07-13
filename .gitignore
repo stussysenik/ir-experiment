@@ -8,6 +8,7 @@ tests/test_core
 tests/test_genloop
 tests/test_graph
 tests/test_intents
+tests/test_bundle
 tests/test_store
 .env.local
 .env.*.local

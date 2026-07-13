@@ -17,3 +17,6 @@ task test, "Run the core + emitter suites on both the C and JS backends":
   exec "nim c -r --hints:off tests/test_intents.nim"
   exec "nim js --hints:off -d:nodejs -o:tests/test_intents.js tests/test_intents.nim"
   exec "node tests/test_intents.js"
+  exec "nim c -r --hints:off tests/test_bundle.nim"
+  exec "nim js --hints:off -d:nodejs -o:tests/test_bundle.js tests/test_bundle.nim"
+  exec "node tests/test_bundle.js"

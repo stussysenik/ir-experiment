@@ -95,6 +95,13 @@ m8() {
   ok "M8 checks pass"
 }
 
+# ---------------------------------------------------------------------------
+m9() {
+  step "M9  the bundle: a signed .app whose intents LaunchServices has indexed"
+  bash scripts/m9.sh
+  ok "M9 checks pass"
+}
+
 MILESTONE="${1:-}"
 case "$MILESTONE" in
   m1) m1 ;;
@@ -105,7 +112,8 @@ case "$MILESTONE" in
   m6) m1; m2; m3; m4; m5; m6 ;;
   m7) m1; m2; m3; m4; m5; m6; m7 ;;
   m8) m1; m2; m3; m4; m5; m6; m7; m8 ;;
-  *) echo "usage: scripts/verify.sh m1|m2|m3|m4|m5|m6|m7|m8" >&2; exit 2 ;;
+  m9) m1; m2; m3; m4; m5; m6; m7; m8; m9 ;;
+  *) echo "usage: scripts/verify.sh m1|m2|m3|m4|m5|m6|m7|m8|m9" >&2; exit 2 ;;
 esac
 
 printf '\n\033[1;32m=== %s GREEN ===\033[0m\n' "$MILESTONE"
