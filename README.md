@@ -15,9 +15,11 @@ See `SPEC.md` for the contract. `scripts/verify.sh mN` is the only definition of
 - `src/ir/` — pure, platform-agnostic core: types, parse, state, actions
 - `src/renderer/`, `src/app.nim` — JS DOM renderer (M2)
 - `src/shell/` — native webview shell (M4)
-- `src/gen/` — generation loop: `core` (provider-agnostic validate/repair), `client`
-  (Anthropic), `cerebras`, `provider` (selection), `scorecard`
-- `tests/` — core suite (runs on C and JS backends)
+- `src/gen/` — generation: `core` (provider-agnostic validate/repair + event stream), `client`
+  (Anthropic), `cerebras`, `provider` (selection), `graph` (the edit graph), `history`
+  (append-only session storage), `scorecard`
+- `src/renderer/panels.nim` — the medium's devtools (activity, timeline, inspector)
+- `tests/` — core, genloop, graph (C and JS backends), history
 - `e2e/` — Playwright specs
 
 ## Live generation demo (M5)
@@ -47,3 +49,43 @@ whose keys overlap (your ticked habits, entered text) survives the morph.
   ~5 req/min), so the scorecard self-paces.
 - **Mount vs morph** — first generation `__mountIR` (reset); later prompts `__remountIR`
   (carry overlapping top-level `state` keys forward). `__setTheme` still does pure restyle.
+
+## The session as an edit graph, and its devtools (M6)
+
+```sh
+scripts/verify.sh m6      # everything above, plus the event stream, the edit-graph laws
+                          # (C + JS), session persistence, and the devtools e2e
+build/mealshamer          # the threaded shell
+```
+
+Generation runs on a **worker thread**, so the window stays live while the model is thinking:
+attempts, validation errors and rate-limit waits stream into the activity panel as they
+happen, and **Cancel** works mid-flight (it discards the result — the socket is not aborted).
+
+Every accepted app becomes an immutable **version** in a persistent edit graph under
+`gen/history/` (append-only, one file per version, plus a git-style `HEAD`). The run to try:
+
+1. Type *"a water intake tracker with a daily goal"* → watch attempt 1 fail validation with a
+   pathed error and attempt 2 repair it → **v1** renders.
+2. Type *"add a screen showing this week's totals"* (mode defaults to **Morph** once an app is
+   running) → **v2**, a child of v1: new structure, your data intact.
+3. Click **v1** in the timeline → the app time-travels back to exactly as v1 was generated.
+4. Type *"make it dark and minimal"* → **v3**, a *second* child of v1. You have branched.
+   Nothing in the code implements branching: editing from a non-leaf head is what a branch is.
+5. Quit and relaunch → the session reloads and remounts `HEAD`.
+
+The three panels are the devtools of this medium, and they exist because it cannot borrow
+anyone else's: an app here is an IR document plus a live store, so a browser inspector can
+only ever show you the rendered projection of it.
+
+| panel | is the medium's… | shows |
+|---|---|---|
+| Activity | build log | every attempt, its latency, its pathed error, rate-limit waits |
+| Timeline | version control | the version forest, head highlighted; click a node to check it out |
+| Inspector | view-source + elements | **State**: the live store and derived collections (read-only). **IR**: the head version's document *as generated* — acting on the app moves state, it never rewrites the version |
+
+An **edit mode** is exactly two functions — *produce* (what the request carries: `morph` sends
+the parent's IR so the model reshapes rather than reinvents) and *mount* (`new` resets the
+store; `morph` carries overlapping state forward). That pair is the extension point: a future
+`theme` or `patch` mode registers the two functions and appears in the graph, the storage and
+the timeline with no change to any of them.

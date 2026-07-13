@@ -62,6 +62,17 @@ m5() {
   ok "M5 checks pass"
 }
 
+# ---------------------------------------------------------------------------
+m6() {
+  step "M6.d  devtools panels e2e (activity log, edit-graph timeline, inspector)"
+  npx playwright test e2e/panels.spec.ts
+  ok "panels e2e pass"
+
+  step "M6  threaded shell + edit graph + persistence + event stream"
+  bash scripts/m6.sh
+  ok "M6 checks pass"
+}
+
 MILESTONE="${1:-}"
 case "$MILESTONE" in
   m1) m1 ;;
@@ -69,7 +80,8 @@ case "$MILESTONE" in
   m3) m1; m2; m3 ;;
   m4) m1; m2; m3; m4 ;;
   m5) m1; m2; m3; m4; m5 ;;
-  *) echo "usage: scripts/verify.sh m1|m2|m3|m4|m5" >&2; exit 2 ;;
+  m6) m1; m2; m3; m4; m5; m6 ;;
+  *) echo "usage: scripts/verify.sh m1|m2|m3|m4|m5|m6" >&2; exit 2 ;;
 esac
 
 printf '\n\033[1;32m=== %s GREEN ===\033[0m\n' "$MILESTONE"
