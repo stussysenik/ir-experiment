@@ -8,6 +8,7 @@ a native renderer later — no rewrite).
 Reference app: **Mamma's Meal Shamer**, a Wes-Anderson meal planner.
 
 See `SPEC.md` for the contract. `scripts/verify.sh mN` is the only definition of done.
+`docs/PITCH.md` is the positioning: what this is, the one diagram, and the demo script.
 
 ## Layout
 - `schema/ir.schema.json` — canonical JSON Schema (drives LLM output)
