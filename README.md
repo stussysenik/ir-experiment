@@ -10,6 +10,18 @@ Reference app: **Mamma's Meal Shamer**, a Wes-Anderson meal planner.
 See `SPEC.md` for the contract. `scripts/verify.sh mN` is the only definition of done.
 `docs/PITCH.md` is the positioning: what this is, the one diagram, and the demo script.
 
+---
+
+## Ecosystem Lineage & Production Platforms
+
+This repository is the initial **Nim IR & AST Experiment** for Valoric:
+
+- **[`~/Desktop/valoric`](file:///Users/s3nik/Desktop/valoric)** — The main Haxe / Rust / Native Metal & WebGPU production substrate (`verify.sh`, `exe.sh`).
+- **[`~/Desktop/valoric-typescript`](file:///Users/s3nik/Desktop/valoric-typescript)** — The TypeScript harness, generative quality loop, breakterapy store catalog, and web proof bench (`pnpm check`, `npx tsx ts/test.ts`).
+- **[`~/Desktop/ir-experiment`](file:///Users/s3nik/Desktop/ir-experiment) (This Repo)** — The foundational Nim IR schema ([`SPEC.md`](SPEC.md)), Playwright e2e harness, and C/JS cross-compilation runtime.
+
+---
+
 ## Layout
 - `schema/ir.schema.json` — canonical JSON Schema (drives LLM output)
 - `fixtures/` — hand-authored reference app + invalid docs + alternate theme + morph target
