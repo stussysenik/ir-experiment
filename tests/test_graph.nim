@@ -4,6 +4,7 @@
 
 import std/[unittest, json, strutils, sequtils]
 import gen/graph
+import ir/diff
 
 proc ir(name: string): JsonNode = %*{"irVersion": "0.1", "meta": {"name": name}}
 
@@ -120,6 +121,47 @@ suite "edit graph — persistence round-trip":
       %*{"id": "v1", "parent": "v2", "mode": "morph", "ir": {"irVersion": "0.1"}},
       %*{"id": "v2", "parent": "v1", "mode": "morph", "ir": {"irVersion": "0.1"}}]
     check fromNodes(cyclic).len == 0
+
+suite "edit graph — patch edits":
+  test "a patch version off head stores the post-patch IR":
+    let g = newGraph()
+    let v1 = g.add("", emNew, "a habit tracker")
+    let base = g[v1].ir
+    let target = %*{"irVersion": "0.1", "meta": {"name": "renamed"}, "extra": true}
+    let patch = diffIR(base, target)
+    let post = applyPatch(base, patch)
+    let v2 = g.addVersion(v1, emPatch, "rename + extend", "cerebras", "gpt-oss-120b",
+                          "2026-07-12T04:12:00", post)
+    check v2 == "v2"
+    check g[v2].parent == v1
+    check g[v2].mode == emPatch
+    check g[v2].ir == post              ## the graph stores whatever IR it is given
+    check g.head == v2
+
+  test "patch and morph produce byte-identical graph shape (mode is the only difference)":
+    proc build(mode: EditMode): Graph =
+      result = newGraph()
+      let r = result.add("", emNew, "root")
+      let target = %*{"irVersion": "0.1", "meta": {"name": "renamed"}, "extra": true}
+      let post = applyPatch(result[r].ir, diffIR(result[r].ir, target))
+      discard result.addVersion(r, mode, "inst", "cerebras", "gpt-oss-120b",
+                                "2026-07-12T04:12:00", post)
+    proc stripMode(t: JsonNode): JsonNode =
+      ## Copy the timeline with the per-node `mode` field removed — the graph must not
+      ## special-case the mode anywhere else, so the two timelines then match exactly.
+      result = copy(t)
+      for n in result["nodes"].elems:
+        if n.kind == JObject: delete(n, "mode")
+    let gm = build(emMorph)
+    let gp = build(emPatch)
+    check gm.depth(gm.head) == gp.depth(gp.head)
+    check gm.versions.len == gp.versions.len
+    check stripMode(gm.timelineJson()) == stripMode(gp.timelineJson())
+
+  test "a patch with no parent raises GraphError":
+    let g = newGraph()
+    expect GraphError: discard g.add("", emPatch)
+    expect GraphError: discard g.add("v9", emPatch)
 
 suite "edit graph — timeline projection":
   test "the timeline carries structure and prompts, but not the IR blobs":

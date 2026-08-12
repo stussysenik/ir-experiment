@@ -20,6 +20,7 @@ type
   EditMode* = enum
     emNew = "new"      ## fresh root: reset mount, prompt only
     emMorph = "morph"  ## child of head: state-carrying remount, parent's IR as context
+    emPatch = "patch"  ## child of head: apply a validated patch, morph-mount the result
 
   Version* = object
     id*: string        ## "v1", "v2", … monotonic across the whole session
@@ -81,8 +82,8 @@ proc addVersion*(g: Graph, parent: string, mode: EditMode, prompt, provider, mod
   case mode
   of emNew:
     if parent.len > 0: raiseGraph("a 'new' version cannot have a parent")
-  of emMorph:
-    if parent.len == 0: raiseGraph("a 'morph' version needs a parent")
+  of emMorph, emPatch:
+    if parent.len == 0: raiseGraph("a '" & $mode & "' version needs a parent")
     if parent notin g: raiseGraph("unknown parent version '" & parent & "'")
   result = g.nextId()
   g.nodes[result] = Version(id: result, parent: parent, mode: mode, prompt: prompt,
