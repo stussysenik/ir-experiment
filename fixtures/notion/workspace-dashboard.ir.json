@@ -1,0 +1,121 @@
+{
+  "irVersion": "0.1",
+  "meta": {
+    "name": "Notion Secret Workspace",
+    "id": "notion-workspace"
+  },
+  "theme": {
+    "palette": {
+      "bg": "#FFFFFF",
+      "surface": "#F7F7F5",
+      "primary": "#2EAADC",
+      "accent": "#0F7B6C",
+      "text": "#37352F",
+      "muted": "#787774"
+    },
+    "typography": {
+      "titleFont": "ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+      "bodyFont": "ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+      "scale": 1.0
+    },
+    "shape": {
+      "radius": "6px",
+      "borderWidth": "1px"
+    },
+    "motion": {
+      "transition": "150ms ease",
+      "confetti": true
+    },
+    "voice": {
+      "default": "Notion Launch Workspace"
+    }
+  },
+  "state": {
+    "activeTab": "overview",
+    "searchQuery": "",
+    "tasks": [
+      { "id": 1, "title": "Finalize Notion API Launch Partnership", "status": "In Progress", "assignee": "Senik" },
+      { "id": 2, "title": "Deploy Nim Universal IR Runtime v0", "status": "Completed", "assignee": "Antigravity" },
+      { "id": 3, "title": "Cross-Platform Metal & WebGPU Shaders", "status": "Planned", "assignee": "Engineering" }
+    ],
+    "notionPages": [
+      { "title": "🚀 Product Roadmap 2026", "url": "https://notion.so/roadmap" },
+      { "title": "⚡ Architecture & IR Spec", "url": "https://notion.so/spec" }
+    ]
+  },
+  "derived": {
+    "activeTasks": {
+      "from": "tasks",
+      "where": { "path": "status", "op": "neq", "value": "Completed" }
+    }
+  },
+  "intents": {
+    "addTask": {
+      "title": "Add Task to Notion Database",
+      "params": {
+        "title": { "type": "string" },
+        "assignee": { "type": "string" }
+      },
+      "run": [
+        {
+          "do": "set",
+          "path": "searchQuery",
+          "value": { "$bind": "$params.title" }
+        }
+      ]
+    }
+  },
+  "screens": [
+    {
+      "id": "dashboard",
+      "root": {
+        "id": "main_stack",
+        "type": "stack",
+        "direction": "vertical",
+        "gap": "20px",
+        "align": "stretch",
+        "children": [
+          {
+            "id": "header_text",
+            "type": "text",
+            "variant": "title",
+            "value": "Notion Secret Workspace Dashboard"
+          },
+          {
+            "id": "search_input",
+            "type": "input",
+            "bind": "searchQuery",
+            "placeholder": "Search Notion workspace..."
+          },
+          {
+            "id": "tasks_list",
+            "type": "list",
+            "source": "tasks",
+            "item": {
+              "id": "task_card",
+              "type": "stack",
+              "direction": "horizontal",
+              "gap": "12px",
+              "align": "center",
+              "children": [
+                {
+                  "id": "task_title",
+                  "type": "text",
+                  "variant": "body",
+                  "value": { "$bind": "$item.title" }
+                },
+                {
+                  "id": "task_status",
+                  "type": "text",
+                  "variant": "whimsy",
+                  "value": { "$bind": "$item.status" }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "entry": "dashboard"
+}
