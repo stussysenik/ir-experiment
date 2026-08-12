@@ -179,3 +179,9 @@ html, body {
   letter-spacing: 0.1em;
   color: var(--accent);
 }
+
+/* Surface desktop preview bezel (#wb-frame's sibling for the layout shuffler) */
+.surface-frame {
+  border: 1px solid var(--chrome-border-strong);
+  transition: width 200ms ease, height 200ms ease, left 200ms ease, top 200ms ease;
+}

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Surface — layout shuffler</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <div id="root"></div>
+  <script src="surface.js"></script>
+  <script>
+    // boot the demo desktop once the compiled module is ready
+    (function loop(){
+      if (typeof bootDesktopDefault === "function") bootDesktopDefault();
+      else setTimeout(loop, 10);
+    })();
+  </script>
+</body>
+</html>

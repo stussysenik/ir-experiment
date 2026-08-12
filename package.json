@@ -2,11 +2,12 @@
   "name": "ir-experiment",
   "private": true,
   "version": "0.1.0",
-  "description": "IR Runtime v0 — declarative JSON app runtime with a Nim core.",
+  "description": "IR Runtime v0 \u2014 declarative JSON app runtime with a Nim core.",
   "type": "module",
   "scripts": {
     "validate": "node scripts/validate.mjs",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "build:web": "export PATH=\"$HOME/.local/bin:$HOME/.nimble/bin:$PATH\" && nim js --hints:off -o:web/app.js src/app.nim && nim js --hints:off -o:web/surface.js src/surface/web_desktop.nim"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",
