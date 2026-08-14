@@ -1,8 +1,19 @@
-/* The entire visual layer. Every value derives from theme CSS custom properties set
-   by the renderer (renderer/dom.nim applyTheme). Swapping the IR theme restyles all of
-   this with no change to structure. */
+/* ============================================================================
+   Two palettes, one :root. The LAW of this file:
+     - App palette  (--bg, --surface, --primary, --accent, --text, --muted)
+       is the IR theme, set on :root at runtime by dom.nim applyTheme. The
+       rendered app (#root subtree) reads ONLY these.
+     - Workbench chrome (--chrome-*) is a static dark valoric set, also on :root.
+       The shell (#workbench, #dt, toolbar, rails, frame bezel, prompt) reads
+       ONLY these.
+   A chrome element never references --bg; an app element never references
+   --chrome-bg. That separation is what lets a warm app live inside a dark
+   frame. Breaking it breaks the theme-swap contract (e2e/theme-swap.spec.ts
+   reads --bg from document.documentElement == #f3e4cf).
+   ============================================================================ */
 
 :root {
+  /* --- app palette (IR theme; overridden at runtime) --- */
   --bg: #f3e4cf;
   --surface: #f8efe2;
   --primary: #8c3b2e;
@@ -15,22 +26,254 @@
   --radius: 10px;
   --border-width: 2px;
   --transition: 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* --- workbench chrome (static dark valoric) --- */
+  --chrome-bg: #0E0E10;
+  --chrome-surface: #17171C;
+  --chrome-surface-2: #1F1F26;
+  --chrome-border: #2C2C35;
+  --chrome-border-strong: #3A3A45;
+  --chrome-text: #EDEDF0;
+  --chrome-text-dim: #9A9AA6;
+  --chrome-text-faint: #63636E;
+  --chrome-accent: #5C7CFF;
+  --chrome-accent-hover: #7192FF;
+  --chrome-accent-pressed: #4665E0;
+  --chrome-danger: #FF5C5C;
+  --chrome-font: "Inter", "SF Pro Text", system-ui, sans-serif;
+  --chrome-mono: "SF Mono", ui-monospace, monospace;
+  --chrome-radius: 6px;
+  --chrome-radius-pill: 999px;
 }
 
 * { box-sizing: border-box; }
 
-html, body {
-  margin: 0;
+html, body { margin: 0; height: 100%; }
+
+body {
+  background: var(--chrome-bg);
+  color: var(--chrome-text);
+  font-family: var(--chrome-font);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* ============================================================================
+   Workbench shell — a 12-col grid: fixed left rail | fluid center (the frame)
+   | fixed right rail, with a top toolbar and a bottom prompt bar.
+   ============================================================================ */
+#workbench {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 220px 1fr 360px;
+  grid-template-rows: 44px 1fr 64px;
+  grid-template-areas:
+    "toolbar toolbar toolbar"
+    "left    center  right"
+    "prompt  prompt  prompt";
+}
+
+#wb-toolbar {
+  grid-area: toolbar;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  background: var(--chrome-surface);
+  border-bottom: 1px solid var(--chrome-border);
+}
+#wb-title {
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+#wb-title small {
+  color: var(--chrome-text-faint);
+  font-weight: 400;
+  margin-left: 8px;
+}
+#wb-spacer { flex: 1; }
+#wb-frame-switch { display: flex; gap: 4px; }
+
+.wb-tool-btn {
+  font: inherit;
+  font-size: 11px;
+  color: var(--chrome-text-dim);
+  background: transparent;
+  border: 1px solid var(--chrome-border);
+  border-radius: var(--chrome-radius);
+  padding: 4px 10px;
+  cursor: pointer;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.wb-tool-btn:hover { color: var(--chrome-text); border-color: var(--chrome-border-strong); }
+.wb-tool-btn.is-on { color: var(--chrome-bg); background: var(--chrome-accent); border-color: var(--chrome-accent); }
+
+/* left rail = editors */
+#wb-left {
+  grid-area: left;
+  background: var(--chrome-surface);
+  border-right: 1px solid var(--chrome-border);
+  overflow-y: auto;
+  padding: 12px 0;
+}
+.wb-rail-head {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--chrome-text-faint);
+  padding: 4px 16px;
+}
+.wb-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 16px;
+  font-family: var(--chrome-mono);
+  font-size: 12px;
+  color: var(--chrome-text-dim);
+  cursor: pointer;
+}
+.wb-file:hover { background: var(--chrome-surface-2); color: var(--chrome-text); }
+.wb-file.is-on { color: var(--chrome-text); background: var(--chrome-surface-2); box-shadow: inset 2px 0 0 var(--chrome-accent); }
+.wb-file .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--chrome-accent); }
+
+/* center = the canvas where the device frame sits */
+#wb-center {
+  grid-area: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(1200px 600px at 50% -10%, color-mix(in srgb, var(--chrome-accent) 6%, transparent), transparent),
+    var(--chrome-bg);
+  overflow: hidden;
+}
+
+/* device frame bezel */
+#wb-frame {
+  width: 390px;
+  height: 844px;            /* phone aspect; resized by JS for tablet/desktop */
+  max-height: 100%;
+  background: #000;
+  border-radius: 36px;
+  padding: 12px;
+  box-shadow: 0 30px 80px rgba(0,0,0,0.55), 0 0 0 1px var(--chrome-border-strong);
+  position: relative;
+  transition: width 200ms ease, height 200ms ease, border-radius 200ms ease;
+}
+#wb-frame.is-tablet { width: 820px; height: 1180px; border-radius: 24px; }
+#wb-frame.is-desktop { width: min(920px, 100%); height: min(100%, 780px); border-radius: 12px; }
+
+/* Surface desktop preview bezel (#wb-frame's sibling for the layout shuffler) */
+.surface-frame {
+  border: 1px solid var(--chrome-border-strong);
+  transition: width 200ms ease, height 200ms ease, left 200ms ease, top 200ms ease;
+}
+#root {
+  width: 100%;
+  height: 100%;
+  border-radius: 26px;
+  overflow: auto;
   background: var(--bg);
   color: var(--text);
   font-family: var(--body-font);
   font-size: calc(16px * var(--scale));
-  -webkit-font-smoothing: antialiased;
 }
 
-#root { min-height: 100vh; }
+/* right rail = devtools (#dt), docked */
+#wb-right {
+  grid-area: right;
+  background: var(--chrome-surface);
+  border-left: 1px solid var(--chrome-border);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
 
-/* --- screen shell: symmetric, centered, animates on navigation --- */
+/* bottom prompt bar */
+#wb-prompt {
+  grid-area: prompt;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--chrome-surface);
+  border-top: 1px solid var(--chrome-border);
+}
+
+/* ============================================================================
+   Devtools (#dt) — docked rail layout. Every #dt-* ID the e2e specs pin is kept;
+   only the positional CSS changed (was position:fixed 380px sidebar).
+   ============================================================================ */
+#dt {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  color: var(--chrome-text);
+  font-family: var(--chrome-mono);
+}
+#dt-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+#dt-prompt {
+  flex: 1 1 100%;
+  padding: 8px 10px;
+  background: var(--chrome-bg);
+  color: var(--chrome-text);
+  border: 1px solid var(--chrome-border-strong);
+  border-radius: var(--chrome-radius);
+  font: inherit;
+  font-size: 13px;
+}
+#dt-prompt:focus { outline: none; border-color: var(--chrome-accent); }
+#dt select, #dt button, #wb-prompt select {
+  background: var(--chrome-surface-2);
+  color: var(--chrome-text);
+  border: 1px solid var(--chrome-border-strong);
+  border-radius: var(--chrome-radius);
+  padding: 6px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+#dt button:disabled, #wb-prompt button:disabled { opacity: 0.4; cursor: default; }
+.dt-status { font-size: 11px; color: var(--chrome-text-dim); min-height: 1.4em; margin: 4px 0 8px; }
+.dt-panel { border-top: 1px solid var(--chrome-border); padding: 8px 0; }
+.dt-panel > summary {
+  cursor: pointer;
+  color: var(--chrome-accent);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-size: 11px;
+  list-style: none;
+}
+.dt-panel > summary::-webkit-details-marker { display: none; }
+.dt-rows { max-height: 30vh; overflow: auto; margin-top: 6px; }
+.dt-row { padding: 2px 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+.dt-ok { color: #7fd18b; } .dt-bad { color: var(--chrome-danger); } .dt-wait { color: #e8c46a; } .dt-dim { color: var(--chrome-text-faint); }
+.dt-node { display: block; width: 100%; text-align: left; background: none; border: none;
+  padding: 2px 4px; color: var(--chrome-text); border-radius: 4px; font: inherit; }
+.dt-node:hover { background: var(--chrome-surface-2); }
+.dt-head { background: var(--chrome-accent-pressed); color: #fff; }
+.dt-tabs { display: flex; gap: 4px; margin-top: 6px; }
+.dt-tab { background: transparent; border: 1px solid var(--chrome-border); color: var(--chrome-text-dim);
+  border-radius: var(--chrome-radius); padding: 3px 8px; font: inherit; cursor: pointer; }
+.dt-tab-on { background: var(--chrome-surface-2); color: var(--chrome-text); }
+.dt-tree { margin: 0; padding-left: 12px; }
+.dt-leaf { display: flex; gap: 6px; }
+.dt-key { color: var(--chrome-accent); } .dt-val { color: var(--chrome-text); }
+.dt-ro { color: var(--chrome-text-faint); font-size: 11px; text-transform: uppercase;
+  letter-spacing: 0.04em; margin: 8px 0 2px; }
+
+/* ============================================================================
+   App projection — unchanged; still driven by --bg/--surface/... (IR theme).
+   ============================================================================ */
 .ir-screen {
   max-width: 920px;
   margin: 0 auto;
@@ -42,7 +285,6 @@ html, body {
   to   { opacity: 1; transform: translateY(0); }
 }
 
-/* --- primitives --- */
 .ir-stack { display: flex; }
 .ir-vertical { flex-direction: column; }
 .ir-horizontal { flex-direction: row; }
@@ -51,36 +293,14 @@ html, body {
 .ir-image { display: block; max-width: 100%; }
 .ir-empty { display: none; }
 
-/* --- text variants --- */
 .ir-text { margin: 0; line-height: 1.4; }
-.v-title {
-  font-family: var(--title-font);
-  font-size: calc(2.1rem);
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--primary);
-}
+.v-title { font-family: var(--title-font); font-size: 2.1rem; font-weight: 700; letter-spacing: 0.02em; color: var(--primary); }
 .v-body { font-size: 1rem; }
-.v-caption {
-  font-size: 0.72rem;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.v-whimsy {
-  font-family: var(--body-font);
-  font-style: italic;
-  color: var(--primary);
-}
+.v-caption { font-size: 0.72rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); }
+.v-whimsy { font-family: var(--body-font); font-style: italic; color: var(--primary); }
 
-/* --- symmetry (Wes Anderson) --- */
-/* margin-inline, not align-self: `align-self` centers on the cross axis, which is
-   horizontal in a flex column but VERTICAL in a grid — staggering unequal-height cards.
-   Auto inline margins center horizontally in both. */
 .sh-symmetrical { text-align: center; margin-inline: auto; }
-.sh-screen { }
 
-/* --- buttons --- */
 .ir-button {
   font-family: var(--title-font);
   font-size: 0.82rem;
@@ -96,17 +316,11 @@ html, body {
   align-self: center;
 }
 .ir-button:hover { transform: translateY(-1px); }
-.sh-primary {
-  background: var(--primary);
-  color: var(--surface);
-  padding: 14px 26px;
-  font-size: 0.95rem;
-}
+.sh-primary { background: var(--primary); color: var(--surface); padding: 14px 26px; font-size: 0.95rem; }
 .sh-primary:hover { background: var(--accent); border-color: var(--accent); color: var(--text); }
 .sh-ghost { border-color: transparent; padding: 6px 10px; }
 .sh-ghost:hover { color: var(--accent); }
 
-/* --- inputs --- */
 .ir-input {
   font-family: var(--body-font);
   font-size: 1rem;
@@ -120,15 +334,8 @@ html, body {
 }
 .ir-input:focus { outline: none; border-color: var(--accent); }
 
-/* --- week board grid --- */
-.sh-week-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 16px;
-  margin-top: 12px;
-}
+.sh-week-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; margin-top: 12px; }
 
-/* --- cards --- */
 .sh-card {
   background: var(--surface);
   border: var(--border-width) solid color-mix(in srgb, var(--muted) 55%, transparent);
@@ -141,47 +348,15 @@ html, body {
   box-shadow: 0 2px 0 color-mix(in srgb, var(--text) 8%, transparent);
   transition: transform var(--transition), box-shadow var(--transition);
 }
-.sh-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 0 color-mix(in srgb, var(--text) 10%, transparent);
-}
+.sh-card:hover { transform: translateY(-2px); box-shadow: 0 6px 0 color-mix(in srgb, var(--text) 10%, transparent); }
 
-/* --- gold star + shame bubble --- */
-.sh-star {
-  font-size: 1.8rem;
-  color: var(--accent);
-  line-height: 1;
-  filter: drop-shadow(0 1px 0 color-mix(in srgb, var(--text) 30%, transparent));
-}
-.sh-shame {
-  font-size: 0.78rem;
-  color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 10%, transparent);
-  border-radius: var(--radius);
-  padding: 6px 8px;
-}
+.sh-star { font-size: 1.8rem; color: var(--accent); line-height: 1; filter: drop-shadow(0 1px 0 color-mix(in srgb, var(--text) 30%, transparent)); }
+.sh-shame { font-size: 0.78rem; color: var(--primary); background: color-mix(in srgb, var(--primary) 10%, transparent); border-radius: var(--radius); padding: 6px 8px; }
 
-/* --- detail --- */
 .sh-plate { margin: 8px auto; }
 .sh-rows { display: flex; flex-direction: column; gap: 8px; }
-.sh-ingredient {
-  justify-content: space-between;
-  border-bottom: 1px dashed color-mix(in srgb, var(--muted) 60%, transparent);
-  padding-bottom: 6px;
-}
+.sh-ingredient { justify-content: space-between; border-bottom: 1px dashed color-mix(in srgb, var(--muted) 60%, transparent); padding-bottom: 6px; }
 
-/* --- grocery aisles --- */
 .sh-aisles { display: flex; flex-direction: column; gap: 14px; margin-top: 8px; }
 .sh-aisle { align-items: flex-start; }
-.sh-aisle-name {
-  font-family: var(--title-font);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--accent);
-}
-
-/* Surface desktop preview bezel (#wb-frame's sibling for the layout shuffler) */
-.surface-frame {
-  border: 1px solid var(--chrome-border-strong);
-  transition: width 200ms ease, height 200ms ease, left 200ms ease, top 200ms ease;
-}
+.sh-aisle-name { font-family: var(--title-font); text-transform: uppercase; letter-spacing: 0.1em; color: var(--accent); }

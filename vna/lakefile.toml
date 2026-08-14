@@ -1,0 +1,10 @@
+name = "vna"
+version = "0.1.0"
+defaultTargets = ["vna"]
+
+[[lean_lib]]
+name = "Vna"
+
+[[lean_exe]]
+name = "vna"
+root = "Main"

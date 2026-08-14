@@ -512,3 +512,132 @@ proc parseIR*(root: JsonNode): IR =
 
 proc parseIRString*(s: string): IR =
   parseIR(parseJson(s))
+
+proc validateCandidate*(irJson: JsonNode): tuple[valid: bool; err: string] =
+  ## Pure validation: run the same strict parser the runtime uses. No network.
+  if irJson == nil or irJson.kind != JObject:
+    return (false, "no IR object was produced")
+  try:
+    discard parseIR(irJson)
+    (true, "")
+  except IrError as e:
+    (false, e.msg)
+
+# --- serialize: the inverse of parseIR (typed IR -> JsonNode) ----------------
+#
+# `parseIR` reads a JsonNode into the typed model; `serializeIR` writes it back. The two are a
+# round-trip pair — `parseIR(serializeIR(ir))` reproduces `ir` — so the `--import` path can emit
+# IR JSON that re-parses into the same document. Field shapes mirror `parseNode`/`parseAction`/...
+# exactly, or the parser would reject its own output.
+
+proc serializeBindable*(b: Bindable): JsonNode =
+  case b.kind
+  of bkLiteral: b.lit
+  of bkBind: %*{"$bind": b.path}
+  of bkCopy: %*{"$copy": b.key}
+
+proc serializeCondition*(c: Condition): JsonNode =
+  %*{"path": c.path, "op": $c.op, "value": serializeBindable(c.value)}
+
+proc serializeAction*(a: Action): JsonNode =
+  var obj = newJObject()
+  obj["do"] = % $a.kind
+  case a.kind
+  of akSet:
+    obj["path"] = % a.setPath
+    obj["value"] = serializeBindable(a.setValue)
+  of akToggle:
+    obj["path"] = % a.togglePath
+  of akAppend:
+    obj["path"] = % a.appendPath
+    obj["value"] = serializeBindable(a.appendValue)
+  of akRemoveAt:
+    obj["path"] = % a.removePath
+    obj["index"] = serializeBindable(a.removeIndex)
+  of akNavigate:
+    obj["screen"] = % a.screen
+  of akAlert:
+    obj["message"] = serializeBindable(a.message)
+  obj
+
+proc serializeActions*(actions: seq[Action]): JsonNode =
+  result = newJArray()
+  for a in actions: result.add serializeAction(a)
+
+proc serializeNode*(n: Node): JsonNode
+  ## Forward-declared for the mutual recursion with `serializeNodes`.
+
+proc serializeNodes*(nodes: seq[Node]): JsonNode =
+  result = newJArray()
+  for n in nodes: result.add serializeNode(n)
+
+proc serializeNode*(n: Node): JsonNode =
+  if n == nil: return newJNull()
+  var obj = newJObject()
+  obj["type"] = % $n.kind
+  if n.id.len > 0: obj["id"] = % n.id
+  if n.styleHints.len > 0: obj["styleHints"] = % n.styleHints
+  case n.kind
+  of nkStack:
+    obj["direction"] = % $n.direction
+    if n.gap.len > 0: obj["gap"] = % n.gap
+    if n.align.len > 0: obj["align"] = % n.align
+    obj["children"] = serializeNodes(n.children)
+  of nkGrid:
+    obj["columns"] = % n.columns
+    if n.gridGap.len > 0: obj["gap"] = % n.gridGap
+    obj["children"] = serializeNodes(n.gridChildren)
+  of nkText:
+    obj["value"] = serializeBindable(n.value)
+    if n.variant != tvNone: obj["variant"] = % $n.variant
+  of nkImage:
+    obj["src"] = serializeBindable(n.src)
+    obj["alt"] = serializeBindable(n.alt)
+  of nkButton:
+    obj["label"] = serializeBindable(n.label)
+    obj["onTap"] = serializeActions(n.onTap)
+  of nkInput:
+    obj["bind"] = % n.bindPath
+    if n.placeholder.len > 0: obj["placeholder"] = % n.placeholder
+  of nkList:
+    obj["source"] = % n.source
+    obj["item"] = serializeNode(n.item)
+  of nkConditional:
+    obj["if"] = serializeCondition(n.cond)
+    obj["then"] = serializeNode(n.thenNode)
+    if n.elseNode != nil: obj["else"] = serializeNode(n.elseNode)
+  of nkSpacer:
+    if n.size.len > 0: obj["size"] = % n.size
+  obj
+
+proc serializeScreen*(s: Screen): JsonNode =
+  %*{"id": s.id, "root": serializeNode(s.root)}
+
+proc serializeDerived*(d: Derived): JsonNode =
+  result = %*{"from": d.fromPath}
+  if d.hasWhere: result["where"] = serializeCondition(d.where)
+  if d.flatMap.len > 0: result["flatMap"] = % d.flatMap
+  if d.groupBy.len > 0: result["groupBy"] = % d.groupBy
+
+proc serializeIntent*(i: Intent): JsonNode =
+  var params = newJObject()
+  for p in i.params:
+    params[p.name] = %*{"type": $p.ptype}
+  %*{"title": i.title, "params": params, "run": serializeActions(i.run)}
+
+proc serializeIR*(ir: IR): JsonNode =
+  var derived = newJObject()
+  for name, d in ir.derived: derived[name] = serializeDerived(d)
+  var intents = newJObject()
+  for id, intent in ir.intents: intents[id] = serializeIntent(intent)
+  var screens = newJArray()
+  for s in ir.screens: screens.add serializeScreen(s)
+  %*{
+    "irVersion": ir.irVersion,
+    "meta": {"name": ir.metaName, "id": ir.metaId},
+    "theme": ir.theme.node,
+    "state": ir.state,
+    "derived": derived,
+    "intents": intents,
+    "screens": screens,
+    "entry": ir.entry}

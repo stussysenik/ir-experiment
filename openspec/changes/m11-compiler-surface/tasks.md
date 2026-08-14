@@ -75,16 +75,16 @@ outputs are byte-identical.
 
 ## T5 — `gen/core.nim`: patch-aware `runGenLoop`
 
-- [ ] Add the `baseIR: JsonNode = nil` parameter to `runGenLoop` per design §4. When
+- [x] Add the `baseIR: JsonNode = nil` parameter to `runGenLoop` per design §4. When
       `baseIR != nil`, interpret each `attempt` candidate as a patch and validate with
       `validatePatch(baseIR, candidate)`; when `nil`, behavior is today's whole-doc path.
       The ≤2-attempt contract, event stream and logging are shared — only the validate step
-      branches.
-- [ ] New `tests/test_core.nim` patch cases (no network): with a `baseIR` of meal-shamer, an
-      `attempt` returning a valid patch accepts on attempt 1; one returning a patch that
-      produces a dangling `$bind` is rejected (proving the loop validates the *applied* result,
-      not the raw patch); `baseIR == nil` path is unchanged. C backend (loop has no JS-relevant
-      surface; run C only, matching `test_genloop` precedent).
+      branches. Also added `parsePatch` (JSON array → IRPatch) and moved `validateCandidate`
+      from `gen/core` to `ir/parse` to break the resulting cyclic import.
+- [x] New `tests/test_genloop.nim` patch cases (no network, C backend per precedent): a valid
+      patch off meal-shamer accepts on attempt 1 and stores the *applied* IR; a patch producing a
+      dangling `$bind` is rejected (proves the loop validates the applied result, not the raw
+      patch); `baseIR == nil` path unchanged. All green on C.
 
 **Exit:** the same loop does whole-doc generation *and* validated-patch generation, with one
 shared contract and one definition of valid.

@@ -8,6 +8,8 @@ import std/[unittest, json, strutils, sequtils]
 import gen/core
 import gen/client
 import gen/cerebras
+import ir/parse
+import ir/diff
 
 const mealShamer = staticRead("../fixtures/meal-shamer.ir.json")
 const badDoc = staticRead("../fixtures/invalid/unknown-node-type.ir.json")
@@ -20,15 +22,17 @@ type Run = tuple[outcome: GenOutcome, repairs: seq[string]]
   ## have been told. Captured in a local, never a global: `AttemptFn` is `gcsafe` because the
   ## shell runs this loop on a worker thread, and the compiler holds the tests to that too.
 
-proc runLoop(attempts: seq[AttemptResult], events: EventFn = nil): Run =
-  ## Drive the real loop over pre-canned attempt results.
+proc runLoop(attempts: seq[AttemptResult], events: EventFn = nil,
+             baseIR: JsonNode = nil): Run =
+  ## Drive the real loop over pre-canned attempt results. When `baseIR != nil`, each candidate
+  ## is interpreted as a patch (the loop's patch path); otherwise it is a whole doc, as today.
   var repairs: seq[string]
   var i = 0
   proc attempt(repairErr: string): AttemptResult =
     repairs.add repairErr
     result = attempts[min(i, attempts.high)]
     inc i
-  let outcome = runGenLoop("a test prompt", "", "fake", "fake-model", attempt, events)
+  let outcome = runGenLoop("a test prompt", "", "fake", "fake-model", attempt, events, baseIR)
   (outcome, repairs)
 
 proc recorder(evs: ref seq[JsonNode]): EventFn =
@@ -134,3 +138,53 @@ suite "repair strategy — truncation is unfinished, not wrong (§M6.b)":
   test "the loop's transport: prefix does not hide a truncation":
     check isTruncation("transport: " & truncErr)
     check not isTruncation("at $.screens[0]: expected object, got JString")
+
+suite "generation loop — patch mode (baseIR)":
+  ## The patch path: when baseIR is supplied, each candidate is a patch JSON and the loop
+  ## validates the *applied* result (§4). No network — C backend only, like the rest of this
+  ## suite. The patch candidate is a JSON array of {"kind","path","value","oldValue"} objects.
+  let baseIR = parseJson(mealShamer)
+
+  proc patchOk(patch: IRPatch): AttemptResult =
+    ## Wrap an IRPatch as the candidate the loop decodes with `parsePatch`. The `%` operator
+    ## serializes the PatchOp enum by its name (pkAdd, pkUpdate, …), which parsePatch reads back.
+    (%patch, "")
+
+  test "a valid patch off baseIR accepts on attempt 1 and stores the applied IR":
+    ## Rename the app via a real structural diff — the target is baseIR with meta.name changed,
+    ## so diffIR produces a genuine minimal patch (a rename, nothing deleted). The loop must
+    ## accept it first try and hand back the post-patch document (the applied IR), not the raw
+    ## patch. `parse` is imported from ir/parse so the applied IR can be round-tripped.
+    let target = baseIR.copy
+    target["meta"]["name"] = % "Patched Shamer"
+    let patch = diffIR(baseIR, target)
+    check patch.len > 0
+    let (o, repairs) = runLoop(@[patchOk(patch)], baseIR = baseIR)
+    check o.valid
+    check o.attempts == 1
+    check repairs == @[""]
+    check o.ir["meta"]["name"].getStr == "Patched Shamer" ## applied IR, not the raw patch
+    discard parseIR(o.ir) ## the stored IR is itself a valid document
+
+  test "a patch that produces a dangling $bind is rejected — the loop validates applied result":
+    ## The raw patch is well-formed (so parsePatch succeeds), but applying it produces a
+    ## document whose $bind root is not a state key — an IR the runtime could not mount. The
+    ## loop must reject it (proving it validates the applied doc, not the raw patch).
+    ## screens.0.root.children.0 is the title text node; its `value` is a Bindable, so a $bind
+    ## there IS parseable as a value — the error surfaces later, at path validation (dangling
+    ## read root), which is exactly the applied-result gate the patch path must enforce.
+    let badPatch = @[PatchOp(kind: pkUpdate, path: "screens.0.root.children.0.value",
+                              value: %*{"$bind": "nonexistentKey"}, oldValue: % "Mamma's Meal Shamer")]
+    let (o, _) = runLoop(@[patchOk(badPatch)], baseIR = baseIR)
+    check not o.valid
+    check o.attempts == 2 ## both attempts exhausted (the single candidate is reused, same result)
+    check o.errorPaths.len == 2
+    check "dangling path root 'nonexistentKey'" in o.errorPaths[0]
+
+  test "baseIR == nil is the unchanged whole-doc path":
+    ## With no baseIR, a candidate is validated as a whole document exactly as before — the
+    ## new parameter changes nothing about the existing behavior.
+    let (o, _) = runLoop(@[ok(mealShamer)]) ## no baseIR
+    check o.valid
+    check o.attempts == 1
+    check o.ir["meta"]["name"].getStr == "Mamma's Meal Shamer"

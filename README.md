@@ -35,6 +35,37 @@ This repository is the initial **Nim IR & AST Experiment** for Valoric:
 - `tests/` — core, genloop, graph (C and JS backends), history
 - `e2e/` — Playwright specs
 
+## Editor setup (Nim + Lean 4 LSP)
+
+This is a Nim codebase; for Lean 4 work the same pattern applies. You want a language
+server (diagnostics, completions, go-to-definition), not just a highlighter.
+
+**The trust model, the short version:** VS Code extensions are **not sandboxed** — they run
+with full Node.js privileges and can read every file in your workspace. Writing your own
+extension does not fix that, because the real attack surface is the **language server binary**
+the extension spawns (`nimlangserver`), not the editor glue. So the secure move is: verified
+publisher for the thin wrapper, and **build the language server from source** so you own the
+binary. Full model, per-editor setup, and the reasoning are in **`docs/TOOLING.md`** — read
+it before installing anything.
+
+```sh
+# 1. Nim compiler + package manager (Homebrew — signed, auditable, version-pinned):
+brew install nim
+# 2. Build the language server from source (the binary every editor will run):
+nimble install nimlangserver
+# 3. Install the editor glue from the Marketplace (signed), never by hand:
+code --install-extension nim-lang.nim        # publisher: nim-lang (verified)
+code --install-extension leanprover.lean4    # publisher: leanprover (verified)
+```
+
+**Never download a `.vsix` through your browser** — the binary gets decoded as text in
+transit and arrives corrupted (the "unicode binary error" you hit), and hand-downloading is
+also how unsigned, tampered builds land. Install through the editor's store or its CLI.
+
+`.vscode/extensions.json` pins this repo's recommended extensions. Pin versions, disable
+auto-update, and update deliberately. Verify your setup against policy with
+`scripts/audit_tooling.sh`.
+
 ## Live generation demo (M5)
 
 A prompt box wired to a fast LLM materialises a working app in seconds; a second prompt

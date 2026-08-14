@@ -392,6 +392,23 @@ Signed with a **development** identity, then `lsregister`. Ad-hoc signing (`-s -
 
 ---
 
+### M10 — Cold invocation: the OS moves the app out-of-process from cold
+
+**Why:** M9 completed the signed app bundle and LaunchServices registration, leaving one remaining box unchecked: proving that a capability invoked while the app is **cold** (not running) correctly moves state in the shared store out-of-process through the system pathway.
+
+#### 10.a Out-of-process execution from cold
+- `scripts/m10.sh` seeds `store.json` with the app not running (`rev 0`), triggers the intent (`markCooked`, `noteOnMeal`, etc.) via `build/irdispatch` (linking the generated `IRRuntimeSupport.swift` and `scripts/swift/main.swift`), and asserts the store advances (`rev 1`, `meals[2].cooked = True`).
+- Cold intent dispatch with parameters (`noteOnMeal`) verified out-of-process with exact state assertion (`rev 2`, `meals[2].note = "M10 verified"`).
+
+#### 10.b Hardening and regression verification
+- Verification that signature (`codesign --verify --deep --strict`), LaunchServices indexing (`lsregister`), and the standalone dev binary (`build/mealshamer`) remain green without regression.
+
+**Accept:** `scripts/verify.sh m10` exits 0 (runs m1–m9 first):
+- (a) Cold intent execution advances store state out-of-process (`rev 0 -> 1 -> 2`);
+- (b) Bundle signature, LaunchServices registration, and standalone shell remain 100% green.
+
+---
+
 ## 5. Engineering rules
 - Strict style: `--styleCheck:error`; no `{.cast.}`/unchecked tricks; core modules import nothing platform-specific.
 - Every bug found during development gets a failing test first, then the fix.

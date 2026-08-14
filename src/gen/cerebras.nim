@@ -35,7 +35,7 @@ proc repairTurns*(repairErr, lastContent: string): JsonNode =
   result.add %*{"role": "assistant", "content": lastContent}
   result.add %*{"role": "user", "content":
     "The IR failed validation: " & repairErr &
-    "\nRe-emit the full corrected JSON object, nothing else."}
+    "\nFix the error specifically (remember: 'screens' is an array of objects [{\"id\":\"...\",\"root\":Node}], every path root must be a declared state key, and action values must be scalars or {$bind}/{$copy}). Re-emit the full corrected JSON object, nothing else."}
 
 when not defined(js):
   import std/httpclient

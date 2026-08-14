@@ -7,7 +7,7 @@
 ## instead of corrupting the doc; the *semantic* gate is `validatePatch` (apply, then parse).
 
 import std/[json, strutils, tables, sequtils]
-import ../gen/core
+import ../ir/parse
 
 type
   PatchOpKind* = enum
@@ -174,6 +174,32 @@ proc validatePatch*(base: JsonNode; patch: IRPatch): tuple[ok: bool; err: string
     result = (valid, err)
   except CatchableError as e:
     result = (false, e.msg)
+
+proc parsePatchKind(s: string): PatchOpKind =
+  ## The wire format uses short names ("update", "add", ...); Nim's enum is pkUpdate/pkAdd/...,
+  ## so normalize: a leading "pk" is passed through, otherwise it's prepended. Anything else
+  ## raises so `parsePatch` fails closed on a malformed kind.
+  let norm =
+    if s.startsWith("pk"): s
+    else: "pk" & s
+  try:
+    return parseEnum[PatchOpKind](norm)
+  except ValueError:
+    raise newException(PatchError, "unknown patch kind: " & s)
+
+proc parsePatch*(candidate: JsonNode): IRPatch =
+  ## Decode the patch JSON an `attempt` produced into an IRPatch. A patch is a JSON array of
+  ## {"kind","path","value","oldValue"} objects; anything malformed raises PatchError so the
+  ## loop's validate step fails closed (a bad patch is rejected, never applied).
+  if candidate == nil or candidate.kind != JArray:
+    raise newException(PatchError, "patch candidate must be a JSON array")
+  for op in candidate.elems:
+    if op.kind != JObject:
+      raise newException(PatchError, "patch op is not an object")
+    result.add PatchOp(kind: parsePatchKind(op{"kind"}.getStr),
+                       path: op{"path"}.getStr,
+                       value: op{"value"},
+                       oldValue: op{"oldValue"})
 
 # --- reverse (undo) --------------------------------------------------------
 

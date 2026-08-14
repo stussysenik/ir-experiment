@@ -29,6 +29,8 @@ proc setRootProp(k, v: cstring) {.importjs: "document.documentElement.style.setP
 proc addClickListener(e: El; cb: proc()) {.importjs: "#.addEventListener('click', #)".}
 proc addInputListener(e: El; cb: proc(v: cstring)) {.importjs:
   "#.addEventListener('input', function(ev){ #(ev.target.value); })".}
+proc addKeyDownListener*(e: El; cb: proc(key: cstring; ctrl: bool; shift: bool)) {.importjs:
+  "#.addEventListener('keydown', function(ev){ #(ev.key, ev.ctrlKey || ev.metaKey, ev.shiftKey); })".}
 proc setValue(e: El; v: cstring) {.importjs: "(#.value = #)".}
 proc focusEl(e: El) {.importjs: "#.focus()".}
 proc isNilEl(e: El): bool {.importjs: "(# == null)".}
@@ -41,8 +43,8 @@ proc caretPos(e: El): int =
 proc setCaret(e: El; s: int) =
   {.emit: "if (`e` && `e`.setSelectionRange) `e`.setSelectionRange(`s`, `s`);".}
 proc querySelectorOne(root: El; sel: cstring): El {.importjs: "#.querySelector(#)".}
-proc jsAlert(m: cstring) {.importjs: "window.alert(#)".}
-proc jsLog(m: cstring) {.importjs: "console.error(#)".}
+proc jsAlert*(m: cstring) {.importjs: "window.alert(#)".}
+proc jsLog*(m: cstring) {.importjs: "console.error(#)".}
 
 # --- renderer --------------------------------------------------------------
 

@@ -109,7 +109,7 @@ proc mountVersion(w: Webview, mode: EditMode, ir: JsonNode) =
   ## so you land on the version as it was generated, not as some later store left it.
   let hook = case mode
              of emNew: "window.__mountIR"
-             of emMorph: "window.__remountIR"
+             of emMorph, emPatch: "window.__remountIR"
   evalJs(w, hook, $ir)
 
 proc missingKeyName(): string =

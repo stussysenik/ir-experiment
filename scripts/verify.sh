@@ -102,6 +102,53 @@ m9() {
   ok "M9 checks pass"
 }
 
+# ---------------------------------------------------------------------------
+m10() {
+  step "M10  cold invocation: the OS moves the app out-of-process from cold"
+  bash scripts/m10.sh
+  ok "M10 checks pass"
+}
+
+# ---------------------------------------------------------------------------
+m11() {
+  # 11.a/11.b — diff/patch core + structural diff (T1/T2): C + JS
+  step "11.a  diff/patch core (C)"
+  nim c -r --hints:off tests/test_diff.nim
+  ok "test_diff C"
+  step "11.a  diff/patch core (JS)"
+  nim js --hints:off -d:nodejs -o:tests/test_diff.js tests/test_diff.nim
+  node tests/test_diff.js
+  ok "test_diff JS"
+
+  # 11.b — graph emPatch (T3): C + JS
+  step "11.b  graph emPatch (C)"
+  nim c -r --hints:off tests/test_graph.nim
+  ok "test_graph C"
+  step "11.b  graph emPatch (JS)"
+  nim js --hints:off -d:nodejs -o:tests/test_graph.js tests/test_graph.nim
+  node tests/test_graph.js
+  ok "test_graph JS"
+
+  # 11.c — single emitter consolidation (T4): C + JS
+  step "11.c  single emitter (C)"
+  nim c -r --hints:off tests/test_v0_export.nim
+  ok "test_v0_export C"
+  step "11.c  single emitter (JS)"
+  nim js --hints:off -d:nodejs -o:tests/test_v0_export.js tests/test_v0_export.nim
+  node tests/test_v0_export.js
+  ok "test_v0_export JS"
+
+  # 11.d — patch-aware loop (T5): C only (monotimes/getJsTicks undefined under node, pre-existing)
+  step "11.d  patch-aware loop (C)"
+  nim c -r --hints:off tests/test_genloop.nim
+  ok "test_genloop C"
+
+  # 11.e — Notion live sync (T6): C backend, offline (FakeNotionTransport — no secrets/network)
+  step "11.e  Notion sync (C)"
+  nim c -r --hints:off tests/test_notion.nim
+  ok "test_notion C"
+}
+
 MILESTONE="${1:-}"
 case "$MILESTONE" in
   m1) m1 ;;
@@ -113,7 +160,9 @@ case "$MILESTONE" in
   m7) m1; m2; m3; m4; m5; m6; m7 ;;
   m8) m1; m2; m3; m4; m5; m6; m7; m8 ;;
   m9) m1; m2; m3; m4; m5; m6; m7; m8; m9 ;;
-  *) echo "usage: scripts/verify.sh m1|m2|m3|m4|m5|m6|m7|m8|m9" >&2; exit 2 ;;
+  m10) m1; m2; m3; m4; m5; m6; m7; m8; m9; m10 ;;
+  m11) m1; m2; m3; m4; m5; m6; m7; m8; m9; m10; m11 ;;
+  *) echo "usage: scripts/verify.sh m1|m2|m3|m4|m5|m6|m7|m8|m9|m10|m11" >&2; exit 2 ;;
 esac
 
 printf '\n\033[1;32m=== %s GREEN ===\033[0m\n' "$MILESTONE"
